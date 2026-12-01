@@ -84,3 +84,18 @@ img.thumb { display: block; width: 100%; max-width: 360px; border-radius: 12px; 
 .office .room { display: block; flex: 1 1 auto; min-width: 0; }
 .office .room svg { display: block; width: 100%; height: auto; border-radius: 6px; }
 .office-note { padding: 6px 10px 8px; color: #aab3c2; }
+
+/* 入力欄（ガジェット無茶検証） */
+.form { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
+.form .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.form label { display: block; font-size: 12px; color: var(--muted); }
+.form label.wide { margin-top: 8px; }
+.form input, .form textarea { width: 100%; margin-top: 2px; padding: 10px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+.form button { margin-top: 10px; width: 100%; }
+.form button:disabled { opacity: .6; }
+.form-msg { margin-top: 6px; color: var(--ok); }
+.form-msg.error { color: var(--bad); }
+table.mtable { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+table.mtable th, table.mtable td { border-top: 1px solid var(--line); padding: 4px 6px; text-align: right; }
+table.mtable th:first-child, table.mtable td:first-child { text-align: left; color: var(--muted); }
+.spec .row span:first-child { white-space: nowrap; flex-shrink: 0; }

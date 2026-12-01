@@ -1,6 +1,8 @@
-// AI会社 ダッシュボード（見る専用）
+// AI会社 ダッシュボード
 // データベースの記録をそのまま表示するだけ。AIは呼ばない（表示に費用はかからない）。
-// 書き換え・実行の機能はない。データベース側でも「読むだけ」の許可しか与えていない。
+// 書き換え・実行の機能は基本的にない（データベース側でも「読むだけ」の許可）。
+// 例外：ガジェット無茶検証（TikTok）の「動画の数字」と「点数・ひとこと・投稿日時」だけは、ボスがここから入力できる
+// （データベース側で、ログインしたボスが決めた表の決めた欄にだけ書けるようにしてある：ai-company/supabase/migrations/0023）。
 
 const db = supabase.createClient(window.DASHBOARD_CONFIG.supabaseUrl, window.DASHBOARD_CONFIG.publishableKey, {
   auth: { persistSession: true, autoRefreshToken: true },
@@ -109,6 +111,15 @@ async function load() {
     try { changes = await rows(db.from("threads_fact_changes").select("id,fact_id,status").eq("status", "pending"), "threads_fact_changes"); } catch { /* なくても他は見せる */ }
     threads = { drafts, posted, metrics, facts, a8, changes };
   } catch { /* 表示できなくても他は見せる */ }
+  // ガジェット無茶検証（TikTok）。表がまだなくても他は見せる
+  let mucha = { videos: [], metrics: [], ok: false };
+  try {
+    const videos = await rows(db.from("mucha_videos").select("id,no,title,product,hook,test_point,scenes,length_sec,bgm,remakes,cost_yen,made_on,posted_at,boss_score,boss_note,notes").order("no", { ascending: false }), "mucha_videos");
+    const metrics = videos.length
+      ? await rows(db.from("mucha_metrics").select("id,video_id,checkpoint,views,avg_watch_sec,completion_pct,likes,comments,saves,shares,new_followers,entered_at").in("video_id", videos.map((v) => v.id)), "mucha_metrics")
+      : [];
+    mucha = { videos, metrics, ok: true };
+  } catch { /* 表示できなくても他は見せる */ }
   let scheduler = null;
   try {
     const { data: s } = await db.rpc("dashboard_scheduler");
@@ -121,7 +132,7 @@ async function load() {
   const taskById = Object.fromEntries(recentTasks.map((t) => [t.id, t]));
   data = { now, settings, st, usage, deptName, taskById, openTasks, recentTasks, proposals, approvals, questions,
     instructions, notifications, artifacts, reports, decisions, businesses, policies, scheduler,
-    productionUpdates, threads,
+    productionUpdates, threads, mucha,
     deptBiz: Object.fromEntries(depts.map((d) => [d.key, d.business_key || "kdp"])),
     expired: expired.map((a) => ({ a, p: expiredProposals.find((p) => p.id === a.proposal_id) })).filter((x) => x.p) };
   $("#updated").textContent = `最終更新 ${fmt(now.toISOString())}`;
@@ -261,7 +272,8 @@ function viewHome() {
     : "今日の下書きはまだありません（毎朝5:00に作ります）";
   const divisions =
     `<div class="item"><a class="link" href="#biz/kdp">KDP →</a><div class="meta">進行中・未着手の仕事 ${kdpOpen.length}件</div></div>` +
-    `<div class="item"><a class="link" href="#biz/sumaho">スマホ代ラボ →</a><div class="meta">${esc(publishMode())}・${esc(sumahoLine)}</div></div>`;
+    `<div class="item"><a class="link" href="#biz/sumaho">スマホ代ラボ →</a><div class="meta">${esc(publishMode())}・${esc(sumahoLine)}</div></div>` +
+    `<div class="item"><a class="link" href="#biz/mucha">ガジェット無茶検証 →</a><div class="meta">${esc(muchaLine())}</div></div>`;
 
   return (
     card("承認", approvalBody) +
@@ -281,9 +293,9 @@ function viewOffice() {
 
 // ---------- 事業（KDP・スマホ代ラボを切り替え） ----------
 function viewBiz(sub = "kdp") {
-  const seg = [["kdp", "KDP"], ["sumaho", "スマホ代ラボ"]];
+  const seg = [["kdp", "KDP"], ["sumaho", "スマホ代ラボ"], ["mucha", "ガジェット無茶検証"]];
   const nav = `<div class="segment">${seg.map(([k, l]) => `<a href="#biz/${k}" class="${k === sub ? "active" : ""}">${l}</a>`).join("")}</div>`;
-  return nav + (sub === "sumaho" ? viewSumaho() : viewKdp());
+  return nav + (sub === "sumaho" ? viewSumaho() : sub === "mucha" ? viewMucha() : viewKdp());
 }
 
 // ---------- 事業部：KDP ----------
@@ -360,6 +372,167 @@ function viewSumaho() {
     card("A8の成果（週ごと・ボスが送った合計）", a8)
   );
 }
+
+// ---------- 事業部：ガジェット無茶検証（TikTok） ----------
+// 動画カルテ（制作担当が書く）と、48時間後・7日後の数字（ボスがここから入れる）。AIは使わない。
+const MUCHA_MONTH_BUDGET = 5000; // 動画の制作費の月の目安（ボスが決めた：月5,000円で12本）
+const CHECKPOINT = { "48h": "48時間後", "7d": "7日後" };
+const pad2 = (n) => String(n).padStart(2, "0");
+const muchaMetric = (v, cp) => data.mucha.metrics.find((m) => m.video_id === v.id && m.checkpoint === cp);
+/** 投稿から48時間・7日たったのに数字がない動画（ai-company/src/mucha.ts と同じ考え方） */
+function muchaDue() {
+  const out = [];
+  for (const v of [...data.mucha.videos].sort((a, b) => a.no - b.no)) {
+    if (!v.posted_at) continue;
+    const age = (data.now.getTime() - new Date(v.posted_at).getTime()) / 86400e3;
+    if (age > 30) continue;
+    if (age >= 7 && !muchaMetric(v, "7d")) out.push({ v, cp: "7d" });
+    else if (age >= 2 && age < 7 && !muchaMetric(v, "48h")) out.push({ v, cp: "48h" });
+  }
+  return out;
+}
+function muchaMonthCost() {
+  const month = jstDate(data.now).slice(0, 7);
+  return data.mucha.videos.filter((v) => (v.made_on || "").slice(0, 7) === month).reduce((a, v) => a + (v.cost_yen || 0), 0);
+}
+function muchaLine() {
+  if (!data.mucha.ok) return "準備中";
+  const due = muchaDue();
+  return `動画 ${data.mucha.videos.length}本${due.length ? `・数字の入力待ち ${due.length}件` : ""}・今月の制作費 ${yen(muchaMonthCost())}`;
+}
+const toLocalInput = (iso) => (iso ? new Date(new Date(iso).getTime() + JST).toISOString().slice(0, 16) : "");
+const num = (v, unit = "") => (v === null || v === undefined || v === "" ? "-" : `${Number(v).toLocaleString("ja-JP")}${unit}`);
+
+function metricsForm(v, cp) {
+  const m = muchaMetric(v, cp) || {};
+  const f = (name, label, step = "1", min = "0", max = "") =>
+    `<label>${label}<input name="${name}" type="number" inputmode="decimal" step="${step}" min="${min}"${max ? ` max="${max}"` : ""} value="${m[name] ?? ""}"${name === "views" ? " required" : ""}></label>`;
+  return `<form class="form" data-form="mucha-metrics" data-video="${esc(v.id)}" data-cp="${cp}">
+    <div class="subhead">${CHECKPOINT[cp]}の数字${m.entered_at ? `<span class="muted small">（${fmt(m.entered_at)} 入力済み・直せます）</span>` : ""}</div>
+    <div class="grid">
+      ${f("views", "再生回数")}${f("avg_watch_sec", "平均視聴時間（秒）", "0.1", "0", "600")}${f("completion_pct", "最後まで見た割合（%）", "0.1", "0", "100")}
+      ${f("likes", "いいね")}${f("comments", "コメント")}${f("saves", "保存")}${f("shares", "シェア")}${f("new_followers", "フォロワーの増減", "1", "-1000000")}
+    </div>
+    <button type="submit">${CHECKPOINT[cp]}の数字を保存</button>
+    <div class="form-msg small"></div></form>`;
+}
+function bossForm(v) {
+  return `<form class="form" data-form="mucha-boss" data-video="${esc(v.id)}">
+    <div class="subhead">ボスの評価・投稿日時</div>
+    <div class="grid">
+      <label>点数（0〜100）<input name="boss_score" type="number" min="0" max="100" step="1" value="${v.boss_score ?? ""}"></label>
+      <label>投稿した日時<input name="posted_at" type="datetime-local" value="${toLocalInput(v.posted_at)}"></label>
+    </div>
+    <label class="wide">ひとこと<textarea name="boss_note" maxlength="500" rows="2">${esc(v.boss_note || "")}</textarea></label>
+    <button type="submit">評価・日時を保存</button>
+    <div class="form-msg small"></div></form>`;
+}
+function videoCard(v) {
+  const m48 = muchaMetric(v, "48h");
+  const m7 = muchaMetric(v, "7d");
+  const latest = m7 || m48;
+  const head = `<span class="pill">${v.posted_at ? "投稿済み" : "未投稿"}</span>${pad2(v.no)} ${esc(v.title)}` +
+    (latest ? `<span class="muted small">　再生 ${num(latest.views)}・最後まで ${num(latest.completion_pct, "%")}（${CHECKPOINT[latest.checkpoint]}）</span>` : "");
+  const spec = [
+    ["商品", v.product], ["つかみ", v.hook], ["今回試したこと", v.test_point], ["場面数", v.scenes ? `${v.scenes}場面` : ""],
+    ["長さ", v.length_sec ? `${v.length_sec}秒` : ""], ["BGM", v.bgm], ["作り直し", `${v.remakes ?? 0}回`], ["制作費", yen(v.cost_yen || 0)],
+    ["完成", v.made_on], ["投稿", v.posted_at ? fmt(v.posted_at) : "まだ"], ["ボスの点数", v.boss_score != null ? `${v.boss_score}点` : "-"],
+  ].filter(([, val]) => val).map(([k, val]) => `<div class="row"><span>${k}</span><span>${esc(val)}</span></div>`).join("");
+  const table = `<table class="mtable"><tr><th></th><th>48時間後</th><th>7日後</th></tr>` +
+    [["views", "再生"], ["avg_watch_sec", "平均視聴（秒）"], ["completion_pct", "最後まで（%）"], ["likes", "いいね"], ["comments", "コメント"],
+      ["saves", "保存"], ["shares", "シェア"], ["new_followers", "フォロワー増減"]]
+      .map(([k, l]) => `<tr><td>${l}</td><td>${num(m48?.[k])}</td><td>${num(m7?.[k])}</td></tr>`).join("") + `</table>`;
+  return `<details class="item" id="mucha-${pad2(v.no)}"><summary>${head}</summary>
+    <div class="spec">${spec}</div>
+    ${v.boss_note ? `<div class="meta">ボスのひとこと：${esc(v.boss_note)}</div>` : ""}
+    ${v.notes ? `<details class="item"><summary class="small">制作メモ</summary><pre class="report">${esc(v.notes)}</pre></details>` : ""}
+    ${table}
+    ${bossForm(v)}${metricsForm(v, "48h")}${metricsForm(v, "7d")}</details>`;
+}
+function muchaChart() {
+  const vids = [...data.mucha.videos].sort((a, b) => a.no - b.no).slice(-12);
+  const pts = vids.map((v) => ({ v, m: muchaMetric(v, "48h") })).filter((x) => x.m);
+  if (!pts.length) return `<div class="empty">まだ数字はありません（投稿から48時間たったら入力してください）</div>`;
+  const maxViews = Math.max(1, ...pts.map((x) => x.m.views));
+  const bars = (key, max, label, unit) => `<div class="small muted">${label}</div>` + pts.map(({ v, m }) => {
+    const val = Number(m[key] ?? 0);
+    return `<div class="row"><span>${pad2(v.no)} ${esc((v.product || v.title).slice(0, 14))}</span><span>${num(m[key], unit)}</span></div>
+      <div class="bar"><div style="width:${Math.min(100, (val / max) * 100)}%"></div></div>`;
+  }).join("");
+  return bars("views", maxViews, "再生回数（48時間後）", "") + bars("completion_pct", 100, "最後まで見た割合（48時間後）", "%");
+}
+function viewMucha() {
+  if (!data.mucha.ok) {
+    return card("ガジェット無茶検証（TikTok）", `<div class="empty">準備中です（データベースの設定がまだのようです）</div>`);
+  }
+  const due = muchaDue();
+  const dueBody = due.length
+    ? due.map(({ v, cp }) => `<div class="item"><span class="pill">入力待ち</span><a class="link" href="#biz/mucha" data-open="mucha-${pad2(v.no)}">${pad2(v.no)} ${esc(v.title)}</a>の${CHECKPOINT[cp]}の数字
+        <div class="meta">TikTokの動画の「アナリティクス」の数字を、下の動画カルテの入力欄に入れてください</div></div>`).join("")
+    : `<div class="empty">今、入力が必要な数字はありません</div>`;
+  const spent = muchaMonthCost();
+  const pct = Math.min(100, (spent / MUCHA_MONTH_BUDGET) * 100);
+  const cls = spent / MUCHA_MONTH_BUDGET >= 0.9 ? "bad" : spent / MUCHA_MONTH_BUDGET >= 0.7 ? "warn" : "";
+  const madeThisMonth = data.mucha.videos.filter((v) => (v.made_on || "").slice(0, 7) === jstDate(data.now).slice(0, 7)).length;
+  const cost = `<div class="row"><span>今月の制作費</span><span>${yen(spent)} / 目安 ${yen(MUCHA_MONTH_BUDGET)}</span></div>
+    <div class="bar ${cls}"><div style="width:${pct}%"></div></div>
+    <div class="row"><span>今月作った本数</span><span>${madeThisMonth}本${madeThisMonth ? `（1本平均 ${yen(spent / madeThisMonth)}）` : ""}</span></div>
+    <div class="small muted">xAI（動画）とOpenAI（読み上げ）にボスが直接チャージする分。AI会社の上限とは別枠です</div>`;
+  return (
+    card("ガジェット無茶検証（TikTok）", `<div class="small muted">ガジェットの推しポイントを、無茶なスケールで検証する動画。作り方は制作担当（Claude Code）、点数と数字はボス</div>`) +
+    card("ボスにお願い", dueBody, due.length || undefined) +
+    card("成績", muchaChart()) +
+    card("費用（今月）", cost) +
+    card("動画カルテ", list(data.mucha.videos, videoCard, "まだありません"), data.mucha.videos.length)
+  );
+}
+
+// 入力欄の保存（ガジェット無茶検証だけ）
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("form[data-form]");
+  if (!form || !form.dataset.form.startsWith("mucha")) return;
+  e.preventDefault();
+  const msg = form.querySelector(".form-msg");
+  const btn = form.querySelector("button");
+  const val = (name) => { const x = form.elements[name]?.value?.trim(); return x === "" || x === undefined ? null : x; };
+  const n = (name) => (val(name) === null ? null : Number(val(name)));
+  btn.disabled = true;
+  msg.textContent = "保存中…";
+  try {
+    let res;
+    if (form.dataset.form === "mucha-metrics") {
+      if (n("views") === null) throw new Error("再生回数を入れてください");
+      res = await db.from("mucha_metrics").upsert({
+        video_id: form.dataset.video, checkpoint: form.dataset.cp, views: n("views"), avg_watch_sec: n("avg_watch_sec"),
+        completion_pct: n("completion_pct"), likes: n("likes"), comments: n("comments"), saves: n("saves"), shares: n("shares"),
+        new_followers: n("new_followers"), entered_at: new Date().toISOString(),
+      }, { onConflict: "video_id,checkpoint" });
+    } else {
+      const posted = val("posted_at");
+      res = await db.from("mucha_videos").update({
+        boss_score: n("boss_score"), boss_note: val("boss_note") ?? "",
+        posted_at: posted ? new Date(`${posted}:00+09:00`).toISOString() : null,
+      }).eq("id", form.dataset.video);
+    }
+    if (res.error) throw new Error(res.error.message);
+    msg.textContent = "保存しました";
+    const openId = form.closest("details[id]")?.id;
+    await refresh();
+    if (openId) { const d = document.getElementById(openId); if (d) { d.open = true; d.scrollIntoView({ block: "start" }); } }
+  } catch (err) {
+    msg.textContent = `保存できませんでした：${err.message}`;
+    msg.classList.add("error");
+    btn.disabled = false;
+  }
+});
+// 「入力待ち」から、その動画のカルテを開く
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-open]");
+  if (!a) return;
+  e.preventDefault();
+  const d = document.getElementById(a.dataset.open);
+  if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
+});
 
 function viewArtifacts() {
   return card(
@@ -439,6 +612,12 @@ function viewCost() {
   return (
     card("事業部ごとの今月の費用", bizBar("kdp") + bizBar("threads") + bizBar("company") +
       `<div class="small muted">事業部ごとに上限があり、超えるとその事業部のAIだけが止まります</div>`) +
+    (data.mucha.ok ? card("動画の制作費（ガジェット無茶検証）",
+      `<div class="row"><span>今月</span><span>${yen(muchaMonthCost())} / 目安 ${yen(MUCHA_MONTH_BUDGET)}</span></div>` +
+      `<div class="bar ${muchaMonthCost() / MUCHA_MONTH_BUDGET >= 0.9 ? "bad" : muchaMonthCost() / MUCHA_MONTH_BUDGET >= 0.7 ? "warn" : ""}"><div style="width:${Math.min(100, (muchaMonthCost() / MUCHA_MONTH_BUDGET) * 100)}%"></div></div>` +
+      list(data.mucha.videos.filter((v) => (v.made_on || "").slice(0, 7) === jstDate(now).slice(0, 7)),
+        (v) => `<div class="row"><span>${pad2(v.no)} ${esc(v.title.slice(0, 24))}</span><span>${yen(v.cost_yen || 0)}</span></div>`, "今月はまだありません") +
+      `<div class="small muted">xAI（動画）とOpenAI（読み上げ）。ボスが直接チャージする分で、AI会社の上限とは別枠です</div>`) : "") +
     card("直近14日の費用（AI）", chart) +
     card("今月", `<div class="row"><span>使った額</span><span>${yen(month)} / ${yen(b.monthLimit)}</span></div>
       <div class="row"><span>失敗でムダになった額</span><span>${yen(waste)}</span></div>
@@ -458,7 +637,7 @@ function viewCost() {
 // ---------- 画面の切り替え ----------
 async function render() {
   const [tab, arg] = (location.hash.replace("#", "") || "home").split("/");
-  const TAB_OF = { artifact: "biz", artifacts: "biz", kdp: "biz", sumaho: "biz" };
+  const TAB_OF = { artifact: "biz", artifacts: "biz", kdp: "biz", sumaho: "biz", mucha: "biz" };
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.tab === (TAB_OF[tab] ?? tab)));
   const view = $("#view");
   try {
