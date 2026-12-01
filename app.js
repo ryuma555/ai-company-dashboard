@@ -3,6 +3,7 @@
 // 書き換え・実行の機能は基本的にない（データベース側でも「読むだけ」の許可）。
 // 例外：ガジェット無茶検証（TikTok）の「動画の数字」と「点数・ひとこと・投稿日時」だけは、ボスがここから入力できる
 // （データベース側で、ログインしたボスが決めた表の決めた欄にだけ書けるようにしてある：ai-company/supabase/migrations/0023）。
+// 例外2：本の売上・本の広告・A8・楽天の数字も、ボスがここ（#input）から入力できる（inputs.js・migrations/0024）。
 
 const db = supabase.createClient(window.DASHBOARD_CONFIG.supabaseUrl, window.DASHBOARD_CONFIG.publishableKey, {
   auth: { persistSession: true, autoRefreshToken: true },
@@ -120,6 +121,9 @@ async function load() {
       : [];
     mucha = { videos, metrics, ok: true };
   } catch { /* 表示できなくても他は見せる */ }
+  // ボスの数字の入力（inputs.js）。表がまだなくても他は見せる
+  let inputs = null;
+  try { inputs = await loadInputs(now); } catch { /* 表示できなくても他は見せる */ }
   let scheduler = null;
   try {
     const { data: s } = await db.rpc("dashboard_scheduler");
@@ -132,7 +136,7 @@ async function load() {
   const taskById = Object.fromEntries(recentTasks.map((t) => [t.id, t]));
   data = { now, settings, st, usage, deptName, taskById, openTasks, recentTasks, proposals, approvals, questions,
     instructions, notifications, artifacts, reports, decisions, businesses, policies, scheduler,
-    productionUpdates, threads, mucha,
+    productionUpdates, threads, mucha, inputs,
     deptBiz: Object.fromEntries(depts.map((d) => [d.key, d.business_key || "kdp"])),
     expired: expired.map((a) => ({ a, p: expiredProposals.find((p) => p.id === a.proposal_id) })).filter((x) => x.p) };
   $("#updated").textContent = `最終更新 ${fmt(now.toISOString())}`;
@@ -276,6 +280,7 @@ function viewHome() {
     `<div class="item"><a class="link" href="#biz/mucha">ガジェット無茶検証 →</a><div class="meta">${esc(muchaLine())}</div></div>`;
 
   return (
+    inputHomeCard() +
     card("承認", approvalBody) +
     card("要対応（質問・指示・通知）", todoCount ? todo : `<div class="empty">今、ボスがやることはありません</div>`, todoCount) +
     card("事業部", divisions) +
@@ -310,6 +315,7 @@ function viewKdp() {
   const arts = data.artifacts.filter((a) => { const t = data.taskById[a.task_id]; return !t || isKdp(t.department_key); });
   return (
     (biz ? card("KDP（Amazonの本）", `<details class="item"><summary>事業の内容と目標</summary><pre class="report">${esc(biz.description)}\n\n目標：${esc(biz.kpi)}</pre></details>`) : "") +
+    kdpProgressCard() +
     card("費用（今月）", bizBar("kdp")) +
     card("進行中・未着手の仕事", list(open, taskItem), open.length) +
     card("成果物", list(arts.slice(0, 20), (a) => {
@@ -637,7 +643,7 @@ function viewCost() {
 // ---------- 画面の切り替え ----------
 async function render() {
   const [tab, arg] = (location.hash.replace("#", "") || "home").split("/");
-  const TAB_OF = { artifact: "biz", artifacts: "biz", kdp: "biz", sumaho: "biz", mucha: "biz" };
+  const TAB_OF = { artifact: "biz", artifacts: "biz", kdp: "biz", sumaho: "biz", mucha: "biz", input: "home" };
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.tab === (TAB_OF[tab] ?? tab)));
   const view = $("#view");
   try {
@@ -649,6 +655,7 @@ async function render() {
     else if (tab === "artifact") view.innerHTML = await viewArtifact(arg);
     else if (tab === "history") view.innerHTML = viewHistory(arg);
     else if (tab === "cost") view.innerHTML = viewCost();
+    else if (tab === "input") view.innerHTML = viewInput();
     else view.innerHTML = viewHome();
   } catch (e) {
     view.innerHTML = card("読み込めませんでした", `<div class="error">${esc(e.message)}</div><div class="small muted">ログインし直すか、少し待ってから「更新」を押してください</div>`);
