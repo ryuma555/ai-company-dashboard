@@ -7,7 +7,7 @@
 // （app.js は読み込み直後に画面を描き始めるため、あとだとこのファイルの関数がまだない）。
 
 // 国は「割合（%）」で入れる（KDPの画面に出ているのが割合のため）。一度入れた国は候補に出る
-const shareText = (c) => Object.entries(c || {}).map(([k, v]) => `${k} ${v}%`).join("・");
+const shareText = (c) => Object.entries(c || {}).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k} ${v}%`).join("・");
 function countryRow(name = "", pct = "") {
   return `<div class="country-row">
     <input name="country" list="kdp-countries" placeholder="国（例：イギリス）" value="${esc(name)}" autocomplete="off">
@@ -29,7 +29,7 @@ const prevMonthKey = (month) => { const d = new Date(`${month}T00:00:00Z`); d.se
 const blank = (v) => v === null || v === undefined;
 
 async function loadInputs(now) {
-  const since = jstDate(new Date(now.getTime() - 70 * 86400e3));
+  const since = jstDate(new Date(now.getTime() - 400 * 86400e3)); // 1日1行なので1年分でも少ない（昔の国も候補に出すため）
   const safe = async (q, label) => { try { return await rows(q, label); } catch { return null; } }; // 表がまだなくても他は見せる
   const [kdp, ads, a8] = await Promise.all([
     safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,uk,us,other,royalty_usd,countries,entered_at").gte("entered_on", since).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
@@ -105,7 +105,8 @@ function viewInput() {
   const known = [...new Set(s.i.kdp.flatMap((x) => Object.keys(x.countries || {})))];
   // 前回の国と割合を最初から入れておく（変わったところだけ直す）
   const lastShare = (s.i.kdp.find((x) => x.countries) || {}).countries || {};
-  const rowsHtml = Object.keys(lastShare).length ? Object.entries(lastShare).map(([k, v]) => countryRow(k, v)).join("") : countryRow();
+  const shown = Object.entries(lastShare).filter(([, v]) => Number(v) > 0);
+  const rowsHtml = shown.length ? shown.map(([k, v]) => countryRow(k, v)).join("") : countryRow();
   const prevLine = c
     ? `<div class="prev">前回 ${md2(c.entered_on)} 入力：${fmtSnap(c)}${base ? `　→ その前（${md2(base.entered_on)}）から ${c.total - base.total >= 0 ? "+" : ""}${c.total - base.total}冊` : ""}</div>`
     : `<div class="prev">今月はまだ入力がありません</div>`;
@@ -179,6 +180,7 @@ document.addEventListener("submit", async (e) => {
         if (!name && !pct) return;
         if (!name) throw new Error("国の名前が空の行があります");
         if (pct === "") throw new Error(`${name}の割合を入れてください`);
+        if (Number(pct) === 0) return; // 0%の国は記録しない（候補には残るので、また売れたら選べる）
         countries[name] = Number(pct);
       });
       const sum = Object.values(countries).reduce((x, y) => x + y, 0);
