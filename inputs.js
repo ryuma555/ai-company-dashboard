@@ -107,7 +107,7 @@ function viewInput() {
   const lastShare = (s.i.kdp.find((x) => x.countries) || {}).countries || {};
   const rowsHtml = Object.keys(lastShare).length ? Object.entries(lastShare).map(([k, v]) => countryRow(k, v)).join("") : countryRow();
   const prevLine = c
-    ? `<div class="prev">前回 ${md2(c.entered_on)} 入力：${fmtSnap(c)}${base ? `　→ その前（${md2(base.entered_on)}）から +${c.total - base.total}冊` : ""}</div>`
+    ? `<div class="prev">前回 ${md2(c.entered_on)} 入力：${fmtSnap(c)}${base ? `　→ その前（${md2(base.entered_on)}）から ${c.total - base.total >= 0 ? "+" : ""}${c.total - base.total}冊` : ""}</div>`
     : `<div class="prev">今月はまだ入力がありません</div>`;
   const kdp = `<form class="form" data-form="input-kdp">
     <div class="small muted">KDPの画面に出ている<b>今月の合計</b>をそのまま入れてください（同じ日に何回入れても上書き）</div>
@@ -116,8 +116,9 @@ function viewInput() {
       ${numField("royalty_usd", "ロイヤリティ（$・任意）", c?.royalty_usd, { step: "0.01" })}
     </div>
     <fieldset><legend>国（KDPの画面の割合）</legend>
-      <div class="small muted">前回の割合が入っています。変わったところだけ直してください。新しい国は「＋国を追加」</div>
+      <div class="small muted">前回の割合が入っています。変わったところだけ直してください。新しい国は「＋国を追加」。いちばん下の国には、残りの割合が自動で入ります</div>
       <div class="countries">${rowsHtml}</div>
+      <div class="share-sum small"></div>
       <datalist id="kdp-countries">${known.map((k) => `<option value="${esc(k)}">`).join("")}</datalist>
       <button type="button" class="ghost add-country">＋国を追加</button>
     </fieldset>
@@ -201,6 +202,7 @@ document.addEventListener("submit", async (e) => {
     if (res.error) throw new Error(res.error.message);
     await refresh();
     const again = document.querySelector(`form[data-form="${form.dataset.form}"] .form-msg`);
+    showShareSum();
     if (again) { again.textContent = "保存しました"; again.closest("details")?.setAttribute("open", ""); again.scrollIntoView({ block: "center" }); }
   } catch (err) {
     msg.textContent = `保存できませんでした：${err.message}`;
@@ -209,10 +211,36 @@ document.addEventListener("submit", async (e) => {
   }
 });
 
-// 「＋国を追加」で行を増やす
+// 割合の合計を表示（100%なら緑、ずれていればオレンジ）
+function showShareSum() {
+  const box = document.querySelector(".countries");
+  const out = document.querySelector(".share-sum");
+  if (!box || !out) return;
+  const vals = [...box.querySelectorAll('[name="pct"]')].map((i) => i.value.trim()).filter((v) => v !== "");
+  if (!vals.length) { out.textContent = ""; return; }
+  const sum = Math.round(vals.reduce((x, v) => x + Number(v), 0) * 10) / 10;
+  out.textContent = `合計 ${sum}%${Math.abs(sum - 100) <= 1.5 ? "" : "（100%になるように直してください）"}`;
+  out.className = `share-sum small ${Math.abs(sum - 100) <= 1.5 ? "ok" : "off"}`;
+}
+// いちばん下の国の割合は「100 − 上の国の合計」を自動で入れる（自分で直したら、それ以降は自動で変えない）
+document.addEventListener("input", (e) => {
+  const input = e.target.closest('.country-row [name="pct"]');
+  if (!input) return;
+  const all = [...document.querySelectorAll('.country-row [name="pct"]')];
+  const last = all[all.length - 1];
+  if (input === last) last.dataset.touched = "1";
+  else if (all.length >= 2 && !last.dataset.touched) {
+    const others = all.slice(0, -1).reduce((x, i) => x + (Number(i.value) || 0), 0);
+    last.value = Math.max(0, Math.round((100 - others) * 10) / 10);
+  }
+  showShareSum();
+});
+// 「＋国を追加」で行を増やす（追加した行がいちばん下＝残りが自動で入る行になる）
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button.add-country");
   if (!b) return;
-  b.closest("fieldset").querySelector(".countries").insertAdjacentHTML("beforeend", countryRow());
-  b.closest("fieldset").querySelector(".country-row:last-child input").focus();
+  const box = b.closest("fieldset").querySelector(".countries");
+  box.querySelectorAll('[name="pct"]').forEach((i) => { i.dataset.touched = "1"; });
+  box.insertAdjacentHTML("beforeend", countryRow());
+  box.querySelector(".country-row:last-child input").focus();
 });

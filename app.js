@@ -655,7 +655,7 @@ async function render() {
     else if (tab === "artifact") view.innerHTML = await viewArtifact(arg);
     else if (tab === "history") view.innerHTML = viewHistory(arg);
     else if (tab === "cost") view.innerHTML = viewCost();
-    else if (tab === "input") view.innerHTML = viewInput();
+    else if (tab === "input") { view.innerHTML = viewInput(); showShareSum(); }
     else view.innerHTML = viewHome();
   } catch (e) {
     view.innerHTML = card("読み込めませんでした", `<div class="error">${esc(e.message)}</div><div class="small muted">ログインし直すか、少し待ってから「更新」を押してください</div>`);

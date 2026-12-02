@@ -111,3 +111,5 @@ a.btn { display: block; text-align: center; margin-top: 8px; padding: 10px 14px;
 .country-row input[name="country"] { flex: 1 1 auto; min-width: 0; }
 .country-row input[name="pct"] { flex: 0 0 84px; }
 .form button.add-country { width: auto; margin-top: 6px; padding: 6px 4px; }
+.share-sum { margin-top: 6px; font-weight: 700; }
+.share-sum.ok { color: var(--ok); } .share-sum.off { color: var(--warn); }
