@@ -6,7 +6,14 @@
 // app.js の小さな道具（db・data・card・esc など）を使う。関数の中でだけ使うので、app.js より先に読み込む
 // （app.js は読み込み直後に画面を描き始めるため、あとだとこのファイルの関数がまだない）。
 
-const COUNTRY = [["uk", "イギリス"], ["us", "アメリカ"], ["other", "そのほかの国"]];
+// 国は「割合（%）」で入れる（KDPの画面に出ているのが割合のため）。一度入れた国は候補に出る
+const shareText = (c) => Object.entries(c || {}).map(([k, v]) => `${k} ${v}%`).join("・");
+function countryRow(name = "", pct = "") {
+  return `<div class="country-row">
+    <input name="country" list="kdp-countries" placeholder="国（例：イギリス）" value="${esc(name)}" autocomplete="off">
+    <input name="pct" type="number" inputmode="decimal" min="0" max="100" step="0.1" placeholder="%" value="${esc(pct)}">
+    <span class="muted">%</span></div>`;
+}
 
 /** 先週（月曜はじまり）の月曜（日本時間） */
 function lastMonday(now) {
@@ -25,7 +32,7 @@ async function loadInputs(now) {
   const since = jstDate(new Date(now.getTime() - 70 * 86400e3));
   const safe = async (q, label) => { try { return await rows(q, label); } catch { return null; } }; // 表がまだなくても他は見せる
   const [kdp, ads, a8] = await Promise.all([
-    safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,uk,us,other,royalty_usd,entered_at").gte("entered_on", since).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
+    safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,uk,us,other,royalty_usd,countries,entered_at").gte("entered_on", since).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
     safe(db.from("kdp_ads_weekly").select("week_start,spend_gbp,impressions,clicks,orders,entered_at").order("week_start", { ascending: false }).limit(12), "kdp_ads_weekly"),
     safe(db.from("threads_a8_weekly").select("week_start,clicks,confirmed,reward_yen,rakuten_confirmed,rakuten_reward_yen").order("week_start", { ascending: false }).limit(12), "threads_a8_weekly"),
   ]);
@@ -94,17 +101,26 @@ function viewInput() {
   const s = inputState();
   const c = s.cur;
   const base = s.prevInMonth;
-  const fmtSnap = (x) => `${x.total}冊${COUNTRY.filter(([k]) => !blank(x[k]) && x[k] > 0).map(([k, l]) => `・${l} ${x[k]}`).join("")}${blank(x.royalty_usd) ? "" : `・$${Number(x.royalty_usd).toFixed(2)}`}`;
+  const fmtSnap = (x) => `${x.total}冊${x.countries ? `（${shareText(x.countries)}）` : ""}${blank(x.royalty_usd) ? "" : `・$${Number(x.royalty_usd).toFixed(2)}`}`;
+  const known = [...new Set(s.i.kdp.flatMap((x) => Object.keys(x.countries || {})))];
+  // 前回の国と割合を最初から入れておく（変わったところだけ直す）
+  const lastShare = (s.i.kdp.find((x) => x.countries) || {}).countries || {};
+  const rowsHtml = Object.keys(lastShare).length ? Object.entries(lastShare).map(([k, v]) => countryRow(k, v)).join("") : countryRow();
   const prevLine = c
     ? `<div class="prev">前回 ${md2(c.entered_on)} 入力：${fmtSnap(c)}${base ? `　→ その前（${md2(base.entered_on)}）から +${c.total - base.total}冊` : ""}</div>`
     : `<div class="prev">今月はまだ入力がありません</div>`;
   const kdp = `<form class="form" data-form="input-kdp">
-    <div class="small muted">KDPの画面に出ている<b>今月の合計</b>をそのまま入れてください（同じ日に何回入れても上書き）。国は分かる分だけで大丈夫です</div>
+    <div class="small muted">KDPの画面に出ている<b>今月の合計</b>をそのまま入れてください（同じ日に何回入れても上書き）</div>
     <div class="grid">
       ${numField("total", "今月の合計（冊）", c?.total, { required: true })}
-      ${COUNTRY.map(([k, l]) => numField(k, `うち${l}`, c?.[k])).join("")}
       ${numField("royalty_usd", "ロイヤリティ（$・任意）", c?.royalty_usd, { step: "0.01" })}
     </div>
+    <fieldset><legend>国（KDPの画面の割合）</legend>
+      <div class="small muted">前回の割合が入っています。変わったところだけ直してください。新しい国は「＋国を追加」</div>
+      <div class="countries">${rowsHtml}</div>
+      <datalist id="kdp-countries">${known.map((k) => `<option value="${esc(k)}">`).join("")}</datalist>
+      <button type="button" class="ghost add-country">＋国を追加</button>
+    </fieldset>
     <button type="submit">本の売上を保存</button><div class="form-msg small"></div></form>`;
 
   const ad = s.ad || {};
@@ -155,12 +171,21 @@ document.addEventListener("submit", async (e) => {
     if (form.dataset.form === "input-kdp") {
       const total = n("total");
       if (total === null) throw new Error("今月の合計を入れてください");
-      const parts = COUNTRY.map(([k]) => n(k) ?? 0).reduce((x, y) => x + y, 0);
-      if (parts > total) throw new Error("国ごとの冊数の合計が、今月の合計より多くなっています");
+      const countries = {};
+      form.querySelectorAll(".country-row").forEach((r) => {
+        const name = r.querySelector('[name="country"]').value.trim();
+        const pct = r.querySelector('[name="pct"]').value.trim();
+        if (!name && !pct) return;
+        if (!name) throw new Error("国の名前が空の行があります");
+        if (pct === "") throw new Error(`${name}の割合を入れてください`);
+        countries[name] = Number(pct);
+      });
+      const sum = Object.values(countries).reduce((x, y) => x + y, 0);
+      if (Object.keys(countries).length && Math.abs(sum - 100) > 1.5) throw new Error(`国の割合の合計が${Math.round(sum * 10) / 10}%です（100%になるように直してください）`);
       const today = jstDate(new Date());
       res = await db.from("kdp_sales_snapshots").upsert({
-        entered_on: today, month: monthKey(today), total, uk: n("uk"), us: n("us"), other: n("other"),
-        royalty_usd: n("royalty_usd"), entered_at: new Date().toISOString(),
+        entered_on: today, month: monthKey(today), total, royalty_usd: n("royalty_usd"),
+        countries: Object.keys(countries).length ? countries : null, entered_at: new Date().toISOString(),
       }, { onConflict: "entered_on" });
     } else if (form.dataset.form === "input-ads") {
       res = await db.from("kdp_ads_weekly").upsert({
@@ -182,4 +207,12 @@ document.addEventListener("submit", async (e) => {
     msg.classList.add("error");
     btn.disabled = false;
   }
+});
+
+// 「＋国を追加」で行を増やす
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button.add-country");
+  if (!b) return;
+  b.closest("fieldset").querySelector(".countries").insertAdjacentHTML("beforeend", countryRow());
+  b.closest("fieldset").querySelector(".country-row:last-child input").focus();
 });

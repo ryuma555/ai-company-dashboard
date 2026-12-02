@@ -107,3 +107,7 @@ a.btn { display: block; text-align: center; margin-top: 8px; padding: 10px 14px;
 .pill.tag-wait { background: var(--warn-bg); color: var(--warn); }
 .form fieldset { border: 0; padding: 0; margin: 8px 0 0; min-width: 0; }
 .form legend { font-size: 13px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+.country-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.country-row input[name="country"] { flex: 1 1 auto; min-width: 0; }
+.country-row input[name="pct"] { flex: 0 0 84px; }
+.form button.add-country { width: auto; margin-top: 6px; padding: 6px 4px; }
