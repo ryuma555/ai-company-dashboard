@@ -113,3 +113,18 @@ a.btn { display: block; text-align: center; margin-top: 8px; padding: 10px 14px;
 .form button.add-country { width: auto; margin-top: 6px; padding: 6px 4px; }
 .share-sum { margin-top: 6px; font-weight: 700; }
 .share-sum.ok { color: var(--ok); } .share-sum.off { color: var(--warn); }
+/* 副業の収支（ledger.js） */
+.lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 6px; }
+.lbox { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg); }
+.lbox-h { font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.lbox .row { font-size: 13px; padding: 2px 0; }
+.lbox-p { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px !important; font-size: 15px !important; }
+.lbox-p .pos { color: var(--ok); } .lbox-p .neg { color: var(--bad); }
+.lbox .bar { margin: 8px 0 4px; }
+.form select { width: 100%; margin-top: 2px; padding: 10px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+button.del { padding: 0 4px; margin-left: 6px; color: var(--muted); font-size: 14px; }
+.photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.photos .ph { position: relative; }
+.photos img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.photos .ph .del { position: absolute; top: 2px; right: 2px; background: var(--card); border-radius: 99px; margin: 0; }
+.form .grid[hidden] { display: none; }
