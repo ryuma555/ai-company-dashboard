@@ -26,10 +26,17 @@ async function loadLedger(now) {
       for (const s of signed ?? []) if (s.signedUrl) urls[s.path] = s.signedUrl;
     } catch { /* 写真が出なくても他は見せる */ }
   }
-  // 選べる項目：これまでに記録した経費の名前（多く使った順）
-  const count = {};
-  for (const e of ledger ?? []) if (e.kind === "expense") { const k = `${e.label}\u0000${e.statement_name}`; count[k] = (count[k] || 0) + 1; }
-  const items = Object.entries(count).sort((a, b) => b[1] - a[1]).map(([k]) => { const [label, statement] = k.split("\u0000"); return { label, statement }; });
+  // 選べる項目：明細に出る名前（ボスが明細を見てそのまま選べるように・多く使った順）。
+  // 登録するときは、さながつけた分かりやすい名前に自動で変える。同じ明細名で名前が2つ以上あるとき（ANTHROPIC など）は、
+  // これまでの金額にいちばん近いほうの名前にする（選んだときに、どの名前で登録するかを画面に出す）
+  const by = {};
+  for (const e of ledger ?? []) {
+    if (e.kind !== "expense" || !e.statement_name) continue;
+    const st = (by[e.statement_name] ??= { statement: e.statement_name, n: 0, labels: {} });
+    st.n++;
+    (st.labels[e.label] ??= []).push(e.amount_yen);
+  }
+  const items = Object.values(by).sort((a, b) => b.n - a.n || a.statement.localeCompare(b.statement));
   return { year, ok: ledger !== null, ledger: ledger ?? [], kdp: kdp ?? [], a8: a8 ?? [], receipts: receipts ?? [], urls, items, receiptsOk: receipts !== null };
 }
 
@@ -91,17 +98,18 @@ function ledgerCard() {
   }).join("");
 
   // 経費を追加する（登録済みの項目を選んで、月と金額を入れる）
-  const opts = L.items.map((it, i) => `<option value="${i}">${esc(it.label)}（${esc(it.statement || "-")}）</option>`).join("");
+  const opts = L.items.map((it, i) => `<option value="${i}">${esc(it.statement)}</option>`).join("");
   const addForm = `<details class="item" id="ledger-add"><summary>＋ 経費を追加する</summary>
     <form class="form" data-form="ledger-add">
       <div class="grid">
         <label>使った月<input name="month" type="month" value="${thisKey}" required></label>
         <label>金額（円）<input name="yen" type="number" inputmode="numeric" min="1" step="1" required></label>
       </div>
-      <label class="wide">項目<select name="item">${opts}<option value="new">＋ 新しい項目</option></select></label>
+      <label class="wide">明細に出る名前<select name="pick">${opts}<option value="new">＋ 新しい項目</option></select></label>
+      <div class="small muted as-label"></div>
       <div class="grid new-item" hidden>
-        <label>分かりやすい名前<input name="label" maxlength="60" placeholder="例：Claude Pro の月額"></label>
         <label>明細に出る名前<input name="statement" maxlength="60" placeholder="例：ANTHROPIC"></label>
+        <label>何の支払いか（分かれば）<input name="label" maxlength="60" placeholder="例：Claude Pro の月額"></label>
       </div>
       <button type="submit">経費を追加</button><div class="form-msg small"></div></form></details>`;
   // 明細の写真を保管する（月ごと）
@@ -119,11 +127,25 @@ function ledgerCard() {
     addForm + photoForm);
 }
 
-// 「新しい項目」を選んだら、名前の欄を出す
-document.addEventListener("change", (e) => {
-  const sel = e.target.closest('form[data-form="ledger-add"] select[name="item"]');
-  if (sel) sel.form.querySelector(".new-item").hidden = sel.value !== "new";
-});
+/** 明細の名前と金額から、登録する分かりやすい名前を決める（金額がいちばん近い過去の記録の名前） */
+function labelFor(item, amount) {
+  const names = Object.entries(item.labels);
+  if (names.length === 1 || !(amount > 0)) return names.sort((a, b) => b[1].length - a[1].length)[0][0];
+  let best = names[0][0], diff = Infinity;
+  for (const [name, yens] of names) for (const y of yens) { const d = Math.abs(y - amount); if (d < diff) { diff = d; best = name; } }
+  return best;
+}
+// 選んだ項目と金額から、どの名前で登録するかを見せる。「新しい項目」なら名前の欄を出す
+function showLedgerLabel(form) {
+  const sel = form.elements.pick;
+  const isNew = sel.value === "new";
+  form.querySelector(".new-item").hidden = !isNew;
+  const it = data.ledger.items[Number(sel.value)];
+  form.querySelector(".as-label").textContent = isNew || !it ? "" : `「${labelFor(it, Number(form.elements.yen.value))}」として登録します`;
+}
+document.addEventListener("change", (e) => { const f = e.target.closest('form[data-form="ledger-add"]'); if (f) showLedgerLabel(f); });
+document.addEventListener("input", (e) => { const f = e.target.closest('form[data-form="ledger-add"]'); if (f && e.target.name === "yen") showLedgerLabel(f); });
+document.addEventListener("toggle", (e) => { if (e.target.id === "ledger-add" && e.target.open) showLedgerLabel(e.target.querySelector("form")); }, true);
 
 /** スマホの写真は大きいので、長い辺1600pxのJPEGに縮めてから保存する（保存の容量を節約） */
 async function shrinkImage(file) {
@@ -160,10 +182,13 @@ document.addEventListener("submit", async (e) => {
       const amount = Number(form.elements.yen.value);
       if (!(amount > 0)) throw new Error("金額を入れてください");
       let label, statement;
-      if (form.elements.item.value === "new") {
-        label = form.elements.label.value.trim(); statement = form.elements.statement.value.trim();
-        if (!label) throw new Error("新しい項目の名前を入れてください");
-      } else ({ label, statement } = data.ledger.items[Number(form.elements.item.value)]);
+      if (form.elements.pick.value === "new") {
+        statement = form.elements.statement.value.trim(); label = form.elements.label.value.trim() || statement;
+        if (!statement) throw new Error("明細に出る名前を入れてください");
+      } else {
+        const it = data.ledger.items[Number(form.elements.pick.value)];
+        statement = it.statement; label = labelFor(it, amount);
+      }
       const { error } = await db.from("side_ledger").insert({ kind: "expense", used_month: `${month}-01`, label, statement_name: statement || "", amount_yen: Math.round(amount), business_pct: 100, note: "ダッシュボードから" });
       if (error) throw new Error(error.message);
       const d = await ledgerReopen("ledger-add");
