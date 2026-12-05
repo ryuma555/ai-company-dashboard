@@ -1,9 +1,9 @@
-// ボス個人の貯金と、AIで稼いだお金の累計（思い出用）。AIは使わない。費用タブのいちばん下（ボスの希望）。
+// ボス資産（ボス個人の貯金：固定貯金・予備貯金・自由貯金）と、AIで稼いだお金の累計（思い出用）。AIは使わない。費用タブのいちばん下（ボスの希望）。
 // ・貯金：personal_savings_log（ai-company/supabase/migrations/0028）。入れた＝プラス、使った＝マイナスの記録を足して残高にする
 // ・AIで稼いだお金：全期間の収入（KDPのロイヤリティの目安＋A8・楽天＋side_ledger のほかの収入）。ledger.js と同じ数え方
 // app.js の小さな道具を使う。関数の中でだけ使うので、app.js より先に読み込む。
 
-const SAVINGS = [["monthly", "毎月の貯金"], ["emergency", "もしもの時の貯金"], ["free", "自由に使える貯金"]];
+const SAVINGS = [["monthly", "固定貯金"], ["emergency", "予備貯金"], ["free", "自由貯金"]];
 
 async function loadSavings() {
   const safe = async (q, label) => { try { return await rows(q, label); } catch { return null; } };
@@ -27,7 +27,7 @@ function earnedTotal() {
 }
 
 function savingsCard() {
-  if (!data.savings?.ok) return card("貯金", `<div class="empty">準備中です（データベースの更新待ち）</div>`);
+  if (!data.savings?.ok) return card("ボス資産", `<div class="empty">準備中です（データベースの更新待ち）</div>`);
   const S = data.savings;
   const bal = Object.fromEntries(SAVINGS.map(([k]) => [k, 0]));
   for (const r of S.log) bal[r.account] += Number(r.amount_yen);
@@ -35,20 +35,20 @@ function savingsCard() {
   const name = Object.fromEntries(SAVINGS);
   const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
   const history = S.log.slice(0, 30).map((r) => `<div class="row"><span>${md(r.entered_on)} ${esc(name[r.account])}${r.note ? `<span class="muted small">（${esc(r.note)}）</span>` : ""}</span><span>${Number(r.amount_yen) > 0 ? "+" : "−"}${yen(Math.abs(Number(r.amount_yen)))}<button class="ghost del" data-del-saving="${esc(r.id)}" aria-label="削除">×</button></span></div>`).join("");
-  const form = `<details class="item" id="savings-add"><summary>＋ 入れた・使ったを記録する</summary>
+  const form = `<details class="item" id="savings-add"><summary>＋ 金額追加</summary>
     <form class="form" data-form="savings-add">
-      <label class="wide">どの貯金<select name="account">${SAVINGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+      <label class="wide">項目<select name="account">${SAVINGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
       <div class="grid">
-        <label>入れた／使った<select name="dir"><option value="1">入れた</option><option value="-1">使った</option></select></label>
+        <label>プラス／マイナス<select name="dir"><option value="1">＋ プラス</option><option value="-1">− マイナス</option></select></label>
         <label>金額（円）<input name="yen" type="number" inputmode="numeric" min="1" step="1" required></label>
         <label>日付<input name="on" type="date" value="${jstDate(data.now)}" required></label>
       </div>
       <label class="wide">メモ（任意）<input name="note" maxlength="100" placeholder="例：はじめの金額・12月分"></label>
-      <button type="submit">記録する</button><div class="form-msg small"></div></form></details>`;
-  return card("貯金",
-    `<div class="lbox sv-total"><div class="lbox-h">貯金の合計</div><div class="sv-num">${yen(total)}</div></div>` +
+      <button type="submit">追加する</button><div class="form-msg small"></div></form></details>`;
+  return card("ボス資産",
+    `<div class="lbox sv-total"><div class="lbox-h">資産の合計</div><div class="sv-num">${yen(total)}</div></div>` +
     SAVINGS.map(([k, l]) => `<div class="row"><span>${l}</span><span>${yen(bal[k])}</span></div>`).join("") +
-    `<div class="lbox sv-earn"><div class="lbox-h">AIで稼いだお金（これまでの合計）</div><div class="sv-num pos">${yen(earnedTotal())}</div><div class="small muted">KDP・A8・楽天など、AIの事業の収入の合計（経費を引く前）</div></div>` +
+    `<div class="lbox sv-earn"><div class="lbox-h">AIで稼いだお金（これまでの合計）</div><div class="sv-num pos">${yen(earnedTotal())}</div></div>` +
     form +
     (history ? `<details class="item"><summary>記録（新しい順）</summary>${history}</details>` : ""));
 }
@@ -70,7 +70,7 @@ document.addEventListener("submit", async (e) => {
     if (error) throw new Error(error.message);
     await refresh();
     const d = document.getElementById("savings-add");
-    if (d) { d.open = true; d.scrollIntoView({ block: "center" }); d.querySelector(".form-msg").textContent = "記録しました"; }
+    if (d) { d.open = true; d.scrollIntoView({ block: "center" }); d.querySelector(".form-msg").textContent = "追加しました"; }
   } catch (err) { msg.textContent = `保存できませんでした：${err.message}`; msg.classList.add("error"); btn.disabled = false; }
 });
 
