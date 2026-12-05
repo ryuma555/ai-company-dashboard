@@ -4,6 +4,7 @@
 // 例外：ガジェット無茶検証（TikTok）の「動画の数字」と「点数・ひとこと・投稿日時」だけは、ボスがここから入力できる
 // （データベース側で、ログインしたボスが決めた表の決めた欄にだけ書けるようにしてある：ai-company/supabase/migrations/0023）。
 // 例外2：本の売上・本の広告・A8・楽天の数字も、ボスがここ（#input）から入力できる（inputs.js・migrations/0024）。
+// 費用タブの「副業の収支（確定申告の目安）」は ledger.js（見るだけ。記録はさなが行う・migrations/0026）。
 
 const db = supabase.createClient(window.DASHBOARD_CONFIG.supabaseUrl, window.DASHBOARD_CONFIG.publishableKey, {
   auth: { persistSession: true, autoRefreshToken: true },
@@ -124,6 +125,9 @@ async function load() {
   // ボスの数字の入力（inputs.js）。表がまだなくても他は見せる
   let inputs = null;
   try { inputs = await loadInputs(now); } catch { /* 表示できなくても他は見せる */ }
+  // 副業の収支（ledger.js）。表がまだなくても他は見せる
+  let ledger = null;
+  try { ledger = await loadLedger(now); } catch { /* 表示できなくても他は見せる */ }
   let scheduler = null;
   try {
     const { data: s } = await db.rpc("dashboard_scheduler");
@@ -136,7 +140,7 @@ async function load() {
   const taskById = Object.fromEntries(recentTasks.map((t) => [t.id, t]));
   data = { now, settings, st, usage, deptName, taskById, openTasks, recentTasks, proposals, approvals, questions,
     instructions, notifications, artifacts, reports, decisions, businesses, policies, scheduler,
-    productionUpdates, threads, mucha, inputs,
+    productionUpdates, threads, mucha, inputs, ledger,
     deptBiz: Object.fromEntries(depts.map((d) => [d.key, d.business_key || "kdp"])),
     expired: expired.map((a) => ({ a, p: expiredProposals.find((p) => p.id === a.proposal_id) })).filter((x) => x.p) };
   $("#updated").textContent = `最終更新 ${fmt(now.toISOString())}`;
@@ -654,7 +658,7 @@ async function render() {
     else if (tab === "artifacts") view.innerHTML = viewArtifacts();
     else if (tab === "artifact") view.innerHTML = await viewArtifact(arg);
     else if (tab === "history") view.innerHTML = viewHistory(arg);
-    else if (tab === "cost") view.innerHTML = viewCost();
+    else if (tab === "cost") view.innerHTML = ledgerCard() + viewCost();
     else if (tab === "input") { view.innerHTML = viewInput(); showShareSum(); }
     else view.innerHTML = viewHome();
   } catch (e) {
