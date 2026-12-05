@@ -658,7 +658,7 @@ async function render() {
     else if (tab === "artifacts") view.innerHTML = viewArtifacts();
     else if (tab === "artifact") view.innerHTML = await viewArtifact(arg);
     else if (tab === "history") view.innerHTML = viewHistory(arg);
-    else if (tab === "cost") view.innerHTML = ledgerCard() + viewCost();
+    else if (tab === "cost") view.innerHTML = viewCost() + ledgerCard(); // 副業の収支はいちばん下（ボスの希望）
     else if (tab === "input") { view.innerHTML = viewInput(); showShareSum(); }
     else view.innerHTML = viewHome();
   } catch (e) {
