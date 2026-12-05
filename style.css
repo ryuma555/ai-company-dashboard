@@ -128,3 +128,8 @@ button.del { padding: 0 4px; margin-left: 6px; color: var(--muted); font-size: 1
 .photos img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
 .photos .ph .del { position: absolute; top: 2px; right: 2px; background: var(--card); border-radius: 99px; margin: 0; }
 .form .grid[hidden] { display: none; }
+/* 貯金（savings.js） */
+.sv-total, .sv-earn { margin: 4px 0 8px; }
+.sv-num { font-size: 24px; font-weight: 800; }
+.sv-num.pos { color: var(--ok); }
+.sv-earn { margin-top: 12px; }

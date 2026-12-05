@@ -128,6 +128,9 @@ async function load() {
   // 副業の収支（ledger.js）。表がまだなくても他は見せる
   let ledger = null;
   try { ledger = await loadLedger(now); } catch { /* 表示できなくても他は見せる */ }
+  // ボス個人の貯金とAIで稼いだお金の累計（savings.js）
+  let savings = null;
+  try { savings = await loadSavings(); } catch { /* 表示できなくても他は見せる */ }
   let scheduler = null;
   try {
     const { data: s } = await db.rpc("dashboard_scheduler");
@@ -140,7 +143,7 @@ async function load() {
   const taskById = Object.fromEntries(recentTasks.map((t) => [t.id, t]));
   data = { now, settings, st, usage, deptName, taskById, openTasks, recentTasks, proposals, approvals, questions,
     instructions, notifications, artifacts, reports, decisions, businesses, policies, scheduler,
-    productionUpdates, threads, mucha, inputs, ledger,
+    productionUpdates, threads, mucha, inputs, ledger, savings,
     deptBiz: Object.fromEntries(depts.map((d) => [d.key, d.business_key || "kdp"])),
     expired: expired.map((a) => ({ a, p: expiredProposals.find((p) => p.id === a.proposal_id) })).filter((x) => x.p) };
   $("#updated").textContent = `最終更新 ${fmt(now.toISOString())}`;
@@ -658,7 +661,7 @@ async function render() {
     else if (tab === "artifacts") view.innerHTML = viewArtifacts();
     else if (tab === "artifact") view.innerHTML = await viewArtifact(arg);
     else if (tab === "history") view.innerHTML = viewHistory(arg);
-    else if (tab === "cost") view.innerHTML = viewCost() + ledgerCard(); // 副業の収支はいちばん下（ボスの希望）
+    else if (tab === "cost") view.innerHTML = viewCost() + ledgerCard() + savingsCard(); // 副業の収支と貯金はいちばん下（ボスの希望）
     else if (tab === "input") { view.innerHTML = viewInput(); showShareSum(); }
     else view.innerHTML = viewHome();
   } catch (e) {
