@@ -111,8 +111,8 @@ a.btn { display: block; text-align: center; margin-top: 8px; padding: 10px 14px;
 .country-row input[name="country"] { flex: 1 1 auto; min-width: 0; }
 .country-row input[name="pct"] { flex: 0 0 84px; }
 .form button.add-country { width: auto; margin-top: 6px; padding: 6px 4px; }
-.share-sum { margin-top: 6px; font-weight: 700; }
-.share-sum.ok { color: var(--ok); } .share-sum.off { color: var(--warn); }
+.share-sum, .book-sum { margin-top: 6px; font-weight: 700; }
+.share-sum.ok, .book-sum.ok { color: var(--ok); } .share-sum.off, .book-sum.off { color: var(--warn); }
 /* 副業の収支（ledger.js） */
 .lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 6px; }
 .lbox { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg); }

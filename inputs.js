@@ -15,6 +15,13 @@ function countryRow(name = "", pct = "") {
     <span class="muted">%</span></div>`;
 }
 
+// 出版済みの本（何冊目・短い名前）。新しい本を出したらここに足す。本ごとの冊数は「今月の合計」と同じくKDPの画面から写す
+const BOOKS = [
+  [1, "旅行プランナー"], [2, "走行距離の記録帳"], [3, "車の整備記録帳"], [4, "子どもの旅日記"], [5, "桜の旅行プランナー"],
+  [6, "食べ物の記録帳"], [7, "生きがいジャーナル"], [8, "家庭菜園プランナー（別名義）"], [9, "お絵かきロジック"],
+];
+const booksText = (b) => Object.entries(b || {}).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k}冊目 ${v}`).join("・");
+
 /** 先週（月曜はじまり）の月曜（日本時間） */
 function lastMonday(now) {
   const d = new Date(`${jstDate(now)}T00:00:00Z`);
@@ -32,7 +39,7 @@ async function loadInputs(now) {
   const since = jstDate(new Date(now.getTime() - 400 * 86400e3)); // 1日1行なので1年分でも少ない（昔の国も候補に出すため）
   const safe = async (q, label) => { try { return await rows(q, label); } catch { return null; } }; // 表がまだなくても他は見せる
   const [kdp, ads, a8] = await Promise.all([
-    safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,uk,us,other,royalty_usd,countries,entered_at").gte("entered_on", since).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
+    safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,uk,us,other,royalty_usd,countries,books,entered_at").gte("entered_on", since).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
     safe(db.from("kdp_ads_weekly").select("week_start,spend_gbp,impressions,clicks,orders,entered_at").order("week_start", { ascending: false }).limit(12), "kdp_ads_weekly"),
     safe(db.from("threads_a8_weekly").select("week_start,clicks,confirmed,reward_yen,rakuten_confirmed,rakuten_reward_yen").order("week_start", { ascending: false }).limit(12), "threads_a8_weekly"),
   ]);
@@ -101,7 +108,7 @@ function viewInput() {
   const s = inputState();
   const c = s.cur;
   const base = s.prevInMonth;
-  const fmtSnap = (x) => `${x.total}冊${x.countries ? `（${shareText(x.countries)}）` : ""}${blank(x.royalty_usd) ? "" : `・$${Number(x.royalty_usd).toFixed(2)}`}`;
+  const fmtSnap = (x) => `${x.total}冊${x.countries ? `（${shareText(x.countries)}）` : ""}${blank(x.royalty_usd) ? "" : `・$${Number(x.royalty_usd).toFixed(2)}`}${x.books ? `<br>本ごと：${booksText(x.books)}` : ""}`;
   const known = [...new Set(s.i.kdp.flatMap((x) => Object.keys(x.countries || {})))];
   // 前回の国と割合を最初から入れておく（変わったところだけ直す）
   const lastShare = (s.i.kdp.find((x) => x.countries) || {}).countries || {};
@@ -122,6 +129,11 @@ function viewInput() {
       <div class="share-sum small"></div>
       <datalist id="kdp-countries">${known.map((k) => `<option value="${esc(k)}">`).join("")}</datalist>
       <button type="button" class="ghost add-country">＋国を追加</button>
+    </fieldset>
+    <fieldset class="books"><legend>本ごと（今月の冊数）</legend>
+      <div class="small muted">KDPの画面のタイトル別の冊数。売れた本だけ入れてください（空の本は0冊のあつかい）</div>
+      <div class="grid">${BOOKS.map(([no, name]) => numField(`book_${no}`, `${no}. ${name}`, c?.books?.[no])).join("")}</div>
+      <div class="book-sum small"></div>
     </fieldset>
     <button type="submit">本の売上を保存</button><div class="form-msg small"></div></form>`;
 
@@ -185,10 +197,14 @@ document.addEventListener("submit", async (e) => {
       });
       const sum = Object.values(countries).reduce((x, y) => x + y, 0);
       if (Object.keys(countries).length && Math.abs(sum - 100) > 1.5) throw new Error(`国の割合の合計が${Math.round(sum * 10) / 10}%です（100%になるように直してください）`);
+      const books = {};
+      for (const [no] of BOOKS) { const v = n(`book_${no}`); if (v) books[no] = v; }
+      const bookSum = Object.values(books).reduce((x, y) => x + y, 0);
+      if (bookSum && bookSum !== total) throw new Error(`本ごとの合計（${bookSum}冊）が今月の合計（${total}冊）と合いません`);
       const today = jstDate(new Date());
       res = await db.from("kdp_sales_snapshots").upsert({
         entered_on: today, month: monthKey(today), total, royalty_usd: n("royalty_usd"),
-        countries: Object.keys(countries).length ? countries : null, entered_at: new Date().toISOString(),
+        countries: Object.keys(countries).length ? countries : null, books: bookSum ? books : null, entered_at: new Date().toISOString(),
       }, { onConflict: "entered_on" });
     } else if (form.dataset.form === "input-ads") {
       res = await db.from("kdp_ads_weekly").upsert({
@@ -205,6 +221,7 @@ document.addEventListener("submit", async (e) => {
     await refresh();
     const again = document.querySelector(`form[data-form="${form.dataset.form}"] .form-msg`);
     showShareSum();
+    showBookSum();
     if (again) { again.textContent = "保存しました"; again.closest("details")?.setAttribute("open", ""); again.scrollIntoView({ block: "center" }); }
   } catch (err) {
     msg.textContent = `保存できませんでした：${err.message}`;
@@ -245,4 +262,21 @@ document.addEventListener("click", (e) => {
   box.querySelectorAll('[name="pct"]').forEach((i) => { i.dataset.touched = "1"; });
   box.insertAdjacentHTML("beforeend", countryRow());
   box.querySelector(".country-row:last-child input").focus();
+});
+
+// 本ごとの冊数の合計を「今月の合計」と比べて表示（合っていれば緑、ずれていればオレンジ）
+function showBookSum() {
+  const form = document.querySelector('form[data-form="input-kdp"]');
+  const out = form?.querySelector(".book-sum");
+  if (!out) return;
+  const vals = [...form.querySelectorAll('.books input[type="number"]')].map((i) => i.value.trim()).filter((v) => v !== "");
+  if (!vals.length) { out.textContent = ""; return; }
+  const sum = vals.reduce((x, v) => x + Number(v), 0);
+  const total = Number(form.elements.total.value || 0);
+  const ok = sum === total;
+  out.textContent = `本ごとの合計 ${sum}冊${ok ? "（今月の合計と一致）" : `（今月の合計 ${total}冊と合いません）`}`;
+  out.className = `book-sum small ${ok ? "ok" : "off"}`;
+}
+document.addEventListener("input", (e) => {
+  if (e.target.closest('form[data-form="input-kdp"]') && (e.target.closest(".books") || e.target.name === "total")) showBookSum();
 });
