@@ -3,6 +3,7 @@
 //   ボスはここから追加・削除できる（登録済みの項目を選んで金額を入れる）。さなも明細どおりに記録する
 // ・明細の写真：Storage の非公開の入れ物 ledger-receipts と side_receipts（月ごと）。見られるのはボスだけ
 // ・収入：KDP は入力ページの「今月の合計」のロイヤリティ（ドル）を、設定の為替（usd_jpy）で円にした目安。A8・楽天は週ごとの報酬を月に足す
+// ・入金：side_deposits（migrations/0030）。KDP・A8・楽天から実際に口座に入った日と円の金額。申告ではこちらを使う（収入の欄はドルの目安）
 // ・会社員は、副業の所得（収入−経費）が年20万円をこえると確定申告が必要
 // app.js の小さな道具（db・data・card・esc・yen など）を使う。関数の中でだけ使うので、app.js より先に読み込む。
 
@@ -12,11 +13,12 @@ const RECEIPTS = "ledger-receipts";
 async function loadLedger(now) {
   const year = jstDate(now).slice(0, 4);
   const safe = async (q, label) => { try { return await rows(q, label); } catch { return null; } };
-  const [ledger, kdp, a8, receipts] = await Promise.all([
+  const [ledger, kdp, a8, receipts, deposits] = await Promise.all([
     safe(db.from("side_ledger").select("id,kind,used_month,paid_month,label,statement_name,amount_yen,business_pct,note").gte("used_month", `${year}-01-01`).lte("used_month", `${year}-12-01`).order("used_month").order("created_at"), "side_ledger"),
     safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,royalty_usd").gte("month", `${year}-01-01`).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
     safe(db.from("threads_a8_weekly").select("week_start,reward_yen,rakuten_reward_yen").gte("week_start", `${year}-01-01`), "threads_a8_weekly"),
     safe(db.from("side_receipts").select("id,month,path,created_at").gte("month", `${year}-01-01`).order("created_at"), "side_receipts"),
+    safe(db.from("side_deposits").select("id,deposit_date,source,amount_yen,sales_month,note").gte("deposit_date", `${year}-01-01`).lte("deposit_date", `${year}-12-31`).order("deposit_date", { ascending: false }), "side_deposits"),
   ]);
   // 写真は1時間だけ見られる一時的なURLで表示する（公開URLは作らない）
   let urls = {};
@@ -37,7 +39,7 @@ async function loadLedger(now) {
     (st.labels[e.label] ??= []).push(e.amount_yen);
   }
   const items = Object.values(by).sort((a, b) => b.n - a.n || a.statement.localeCompare(b.statement));
-  return { year, ok: ledger !== null, ledger: ledger ?? [], kdp: kdp ?? [], a8: a8 ?? [], receipts: receipts ?? [], urls, items, receiptsOk: receipts !== null };
+  return { year, ok: ledger !== null, ledger: ledger ?? [], kdp: kdp ?? [], a8: a8 ?? [], receipts: receipts ?? [], urls, items, receiptsOk: receipts !== null, deposits: deposits ?? [], depositsOk: deposits !== null };
 }
 
 function ledgerMonths() {
@@ -120,8 +122,31 @@ function ledgerCard() {
       <label class="wide">写真（何枚でも）<input name="files" type="file" accept="image/*" multiple required></label>
       <button type="submit">写真を保管</button><div class="form-msg small"></div></form></details>` : "";
 
+  // 実際の入金（申告用の記録）
+  const DEP_SOURCES = ["KDP", "A8", "楽天", "その他"];
+  const dep = L.deposits;
+  const depTotal = dep.reduce((a, d) => a + d.amount_yen, 0);
+  const depBy = DEP_SOURCES.map((s) => [s, dep.filter((d) => d.source === s).reduce((a, d) => a + d.amount_yen, 0)]).filter(([, v]) => v > 0);
+  const depList = dep.map((d) => `<div class="row"><span>${Number(d.deposit_date.slice(5, 7))}/${Number(d.deposit_date.slice(8, 10))} ${esc(d.source)}<span class="muted small">${d.sales_month ? `（${Number(d.sales_month.slice(5, 7))}月の売上分）` : ""}${d.note ? `・${esc(d.note)}` : ""}</span></span><span>${yen(d.amount_yen)}<button class="ghost del" data-del-deposit="${esc(d.id)}" aria-label="削除">×</button></span></div>`).join("");
+  const depForm = `<form class="form" data-form="ledger-deposit">
+      <div class="grid">
+        <label>入金日<input name="date" type="date" value="${jstDate(data.now)}" required></label>
+        <label>入金額（円）<input name="yen" type="number" inputmode="numeric" min="1" step="1" required></label>
+      </div>
+      <div class="grid">
+        <label>どこから<select name="source">${DEP_SOURCES.map((x) => `<option>${x}</option>`).join("")}</select></label>
+        <label>何月の売上分（分かれば）<input name="sales" type="month"></label>
+      </div>
+      <label class="wide">メモ（任意）<input name="note" maxlength="100" placeholder="例：Amazon.co.uk の分"></label>
+      <button type="submit">入金を記録</button><div class="form-msg small"></div></form>`;
+  const depCard = L.depositsOk ? `<details class="item" id="ledger-deposit"><summary>💴 実際の入金（申告用）：今年 ${yen(depTotal)}（${dep.length}件）</summary>
+    <div class="small muted">口座に実際に入った日と金額です。確定申告ではこちらを使います（上の「収入」はドルを円にした目安）。KDPの入金は、KDPの「支払い」のレポートか、銀行の入金で確かめられます</div>
+    ${depBy.length ? `<div class="subhead">入金元ごと</div>${depBy.map(([s, v]) => `<div class="row"><span>${s}</span><span>${yen(v)}</span></div>`).join("")}` : ""}
+    ${depList ? `<div class="subhead">入金の一覧</div>${depList}` : `<div class="empty small">まだ記録がありません</div>`}
+    <div class="subhead">＋ 入金を記録する</div>${depForm}</details>` : "";
+
   return card(`副業の収支（${L.year}年）`,
-    summary +
+    summary + depCard +
     `<details class="item"><summary>くわしく見る</summary>` + table + detail +
     `<div class="small muted">KDP はドルを1ドル${rate}円で円にした目安です（実際の入金額とは少しずれます）。経費はカードの明細どおりに記録しています（AI会社の使用料の記録とは二重に数えません）。これは目安なので、申告するときは明細の写真と入金の記録で確認してください。</div></details>` +
     addForm + photoForm);
@@ -176,6 +201,17 @@ document.addEventListener("submit", async (e) => {
   btn.disabled = true;
   msg.textContent = "保存中…";
   try {
+    if (form.dataset.form === "ledger-deposit") {
+      const date = form.elements.date.value, amount = Number(form.elements.yen.value), sales = form.elements.sales.value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("入金日を選んでください");
+      if (!(amount > 0)) throw new Error("入金額を入れてください");
+      const source = form.elements.source.value;
+      const { error } = await db.from("side_deposits").insert({ deposit_date: date, source, amount_yen: Math.round(amount), sales_month: sales ? `${sales}-01` : null, note: form.elements.note.value.trim() });
+      if (error) throw new Error(error.message);
+      const d = await ledgerReopen("ledger-deposit");
+      d?.querySelector(".form-msg")?.replaceChildren(`記録しました：${source} ${Math.round(amount).toLocaleString("ja-JP")}円`);
+      return;
+    }
     const month = form.elements.month.value;
     if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("月を選んでください");
     if (form.dataset.form === "ledger-add") {
@@ -218,12 +254,15 @@ document.addEventListener("submit", async (e) => {
 
 // 経費・写真の削除（間違えたとき）
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-del-ledger], button[data-del-photo]");
+  const b = e.target.closest("button[data-del-ledger], button[data-del-photo], button[data-del-deposit]");
   if (!b) return;
   e.preventDefault();
-  if (!confirm(b.dataset.delLedger ? "この経費を削除しますか？" : "この写真を削除しますか？")) return;
+  if (!confirm(b.dataset.delDeposit ? "この入金の記録を削除しますか？" : b.dataset.delLedger ? "この経費を削除しますか？" : "この写真を削除しますか？")) return;
   try {
-    if (b.dataset.delLedger) {
+    if (b.dataset.delDeposit) {
+      const { error } = await db.from("side_deposits").delete().eq("id", b.dataset.delDeposit);
+      if (error) throw new Error(error.message);
+    } else if (b.dataset.delLedger) {
       const { error } = await db.from("side_ledger").delete().eq("id", b.dataset.delLedger);
       if (error) throw new Error(error.message);
     } else {
