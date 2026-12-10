@@ -17,7 +17,7 @@ async function loadLedger(now) {
     safe(db.from("side_ledger").select("id,kind,used_month,paid_month,label,statement_name,amount_yen,business_pct,note").gte("used_month", `${year}-01-01`).lte("used_month", `${year}-12-01`).order("used_month").order("created_at"), "side_ledger"),
     safe(db.from("kdp_sales_snapshots").select("entered_on,month,total,royalty_usd").gte("month", `${year}-01-01`).order("entered_on", { ascending: false }), "kdp_sales_snapshots"),
     safe(db.from("threads_a8_weekly").select("week_start,reward_yen,rakuten_reward_yen").gte("week_start", `${year}-01-01`), "threads_a8_weekly"),
-    safe(db.from("side_receipts").select("id,month,path,created_at").gte("month", `${year}-01-01`).order("created_at"), "side_receipts"),
+    safe(db.from("side_receipts").select("id,month,path,name,created_at").gte("month", `${year}-01-01`).order("created_at"), "side_receipts"),
     safe(db.from("side_deposits").select("id,deposit_date,source,amount_yen,sales_month,note").gte("deposit_date", `${year}-01-01`).lte("deposit_date", `${year}-12-31`).order("deposit_date", { ascending: false }), "side_deposits"),
   ]);
   // 写真は1時間だけ見られる一時的なURLで表示する（公開URLは作らない）
@@ -95,8 +95,9 @@ function ledgerCard() {
     const x = months[k];
     const inc = [x.kdp ? `<div class="row"><span>KDPのロイヤリティ（$${x.kdpUsd.toFixed(2)}・目安）</span><span>${yen(x.kdp)}</span></div>` : "", x.a8 ? `<div class="row"><span>A8・楽天</span><span>${yen(x.a8)}</span></div>` : "", x.other ? `<div class="row"><span>そのほかの収入</span><span>${yen(x.other)}</span></div>` : ""].join("");
     const ex = x.items.map((e) => `<div class="row"><span>${esc(e.label)}<span class="muted small">（明細：${esc(e.statement_name || "-")}${e.paid_month ? `・${Number(e.paid_month.slice(5, 7))}月引き落とし` : ""}${e.business_pct < 100 ? `・仕事${e.business_pct}%` : ""}）</span></span><span>${yen(e.v)}<button class="ghost del" data-del-ledger="${esc(e.id)}" aria-label="削除">×</button></span></div>`).join("");
-    const ph = x.photos.length ? `<div class="subhead">明細の写真（${x.photos.length}枚）</div><div class="photos">${x.photos.map((p) => L.urls[p.path] ? `<span class="ph"><a href="${esc(L.urls[p.path])}" target="_blank" rel="noopener"><img src="${esc(L.urls[p.path])}" alt="明細の写真" loading="lazy"></a><button class="ghost del" data-del-photo="${esc(p.id)}" data-path="${esc(p.path)}" aria-label="削除">×</button></span>` : "").join("")}</div>` : "";
-    return `<details class="item"><summary>${md(k)}：収入 ${yen(x.kdp + x.a8 + x.other)}・経費 ${yen(x.exp)}（${x.items.length}件${x.photos.length ? `・写真${x.photos.length}枚` : ""}）</summary>${inc ? `<div class="subhead">収入</div>${inc}` : ""}${ex ? `<div class="subhead">経費</div>${ex}` : ""}${ph}</details>`;
+    // 写真・PDFは数が増えても邪魔にならないよう、ボタンだけ置いて、別の画面で一覧を見る（2026-12-10 ボスの希望）
+    const ph = x.photos.length ? `<button type="button" class="ghost rc-open" data-open-receipts="${k}">📁 明細の写真・PDF（${x.photos.length}件）を見る ›</button>` : "";
+    return `<details class="item"><summary>${md(k)}：収入 ${yen(x.kdp + x.a8 + x.other)}・経費 ${yen(x.exp)}（${x.items.length}件）</summary>${inc ? `<div class="subhead">収入</div>${inc}` : ""}${ex ? `<div class="subhead">経費</div>${ex}` : ""}${ph}</details>`;
   }).join("");
 
   // 経費を追加する（登録済みの項目を選んで、月と金額を入れる）
@@ -115,12 +116,12 @@ function ledgerCard() {
       </div>
       <button type="submit">経費を追加</button><div class="form-msg small"></div></form></details>`;
   // 明細の写真を保管する（月ごと）
-  const photoForm = L.receiptsOk ? `<details class="item" id="ledger-photo"><summary>＋ 明細の写真を保管する</summary>
+  const photoForm = L.receiptsOk ? `<details class="item" id="ledger-photo"><summary>＋ 明細の写真・PDFを保管する</summary>
     <form class="form" data-form="ledger-photo">
-      <div class="small muted">カードのアプリの明細のスクショなどを、月ごとに保管します（見られるのはボスだけ）。カード番号が写っていたら、切り取ってから入れてください</div>
+      <div class="small muted">カードの明細のスクショや、領収書のメールをPDFにしたものを、月ごとに保管します（見られるのはボスだけ）。Googleドライブに入れた分は、さなが月末にここへコピーします。カード番号が写っていたら、切り取ってから入れてください</div>
       <div class="grid"><label>何月の分<input name="month" type="month" value="${thisKey}" required></label></div>
-      <label class="wide">写真（何枚でも）<input name="files" type="file" accept="image/*" multiple required></label>
-      <button type="submit">写真を保管</button><div class="form-msg small"></div></form></details>` : "";
+      <label class="wide">写真・PDF（いくつでも）<input name="files" type="file" accept="image/*,application/pdf,.pdf" multiple required></label>
+      <button type="submit">保管する</button><div class="form-msg small"></div></form></details>` : "";
 
   // 実際の入金（申告用の記録）
   const DEP_SOURCES = ["KDP", "A8", "楽天", "その他"];
@@ -231,19 +232,20 @@ document.addEventListener("submit", async (e) => {
       d?.querySelector(".form-msg")?.replaceChildren(`追加しました：${label} ${amount.toLocaleString("ja-JP")}円`);
     } else {
       const files = [...form.elements.files.files];
-      if (!files.length) throw new Error("写真を選んでください");
+      if (!files.length) throw new Error("写真かPDFを選んでください");
       let n = 0;
       for (const f of files) {
         msg.textContent = `保存中…（${++n}/${files.length}）`;
-        const blob = await shrinkImage(f);
-        const path = `${month}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-        const up = await db.storage.from(RECEIPTS).upload(path, blob, { contentType: "image/jpeg" });
+        const pdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+        const blob = pdf ? f : await shrinkImage(f);
+        const path = `${month}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${pdf ? "pdf" : "jpg"}`;
+        const up = await db.storage.from(RECEIPTS).upload(path, blob, { contentType: pdf ? "application/pdf" : "image/jpeg" });
         if (up.error) throw new Error(up.error.message);
-        const { error } = await db.from("side_receipts").insert({ month: `${month}-01`, path });
+        const { error } = await db.from("side_receipts").insert({ month: `${month}-01`, path, name: f.name.slice(0, 200) });
         if (error) throw new Error(error.message);
       }
       const d = await ledgerReopen("ledger-photo");
-      d?.querySelector(".form-msg")?.replaceChildren(`${files.length}枚を保管しました（「くわしく見る」の${Number(month.slice(5))}月に入っています）`);
+      d?.querySelector(".form-msg")?.replaceChildren(`${files.length}件を保管しました（「くわしく見る」の${Number(month.slice(5))}月に入っています）`);
     }
   } catch (err) {
     msg.textContent = `保存できませんでした：${err.message}`;
@@ -257,7 +259,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-del-ledger], button[data-del-photo], button[data-del-deposit]");
   if (!b) return;
   e.preventDefault();
-  if (!confirm(b.dataset.delDeposit ? "この入金の記録を削除しますか？" : b.dataset.delLedger ? "この経費を削除しますか？" : "この写真を削除しますか？")) return;
+  if (!confirm(b.dataset.delDeposit ? "この入金の記録を削除しますか？" : b.dataset.delLedger ? "この経費を削除しますか？" : "この写真・PDFを削除しますか？")) return;
   try {
     if (b.dataset.delDeposit) {
       const { error } = await db.from("side_deposits").delete().eq("id", b.dataset.delDeposit);
@@ -271,5 +273,35 @@ document.addEventListener("click", async (e) => {
       if (error) throw new Error(error.message);
     }
     await refresh();
+    const v = document.getElementById("rc-view");
+    if (v && !v.hidden) v.innerHTML = `<div class="rc-in">${receiptsView(v.dataset.key)}</div>`;
   } catch (err) { alert(`削除できませんでした：${err.message}`); }
+});
+
+// ---- 明細の写真・PDFの一覧（別の画面）
+function receiptsView(key) {
+  const L = data.ledger;
+  const list = L.receipts.filter((r) => r.month.slice(0, 7) === key);
+  const isPdf = (p) => /\.pdf$/i.test(p.path);
+  const del = (p) => `<button class="ghost del" data-del-photo="${esc(p.id)}" data-path="${esc(p.path)}" aria-label="削除">×</button>`;
+  const pdfs = list.filter(isPdf).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const imgs = list.filter((p) => !isPdf(p));
+  return `<div class="rc-head"><button type="button" class="ghost rc-close">‹ もどる</button><b>${Number(key.slice(5, 7))}月の明細（${list.length}件）</b></div>
+    ${pdfs.length ? `<div class="subhead">PDF（${pdfs.length}件）</div>${pdfs.map((p) => `<div class="row pdf-row"><span>${L.urls[p.path] ? `<a href="${esc(L.urls[p.path])}" target="_blank" rel="noopener">📄 ${esc(p.name || p.path.split("/").pop())}</a>` : `📄 ${esc(p.name || "PDF")}`}</span><span>${del(p)}</span></div>`).join("")}` : ""}
+    ${imgs.length ? `<div class="subhead">写真（${imgs.length}枚）</div><div class="photos">${imgs.map((p) => L.urls[p.path] ? `<span class="ph"><a href="${esc(L.urls[p.path])}" target="_blank" rel="noopener"><img src="${esc(L.urls[p.path])}" alt="明細の写真" loading="lazy"></a>${del(p)}</span>` : "").join("")}</div>` : ""}
+    ${list.length ? "" : `<div class="empty">この月の写真・PDFはありません</div>`}`;
+}
+function openReceipts(key) {
+  let v = document.getElementById("rc-view");
+  if (!v) { v = document.createElement("div"); v.id = "rc-view"; v.className = "rc-view"; document.body.appendChild(v); }
+  v.dataset.key = key;
+  v.innerHTML = `<div class="rc-in">${receiptsView(key)}</div>`;
+  v.hidden = false;
+  document.body.classList.add("rc-lock");
+}
+function closeReceipts() { const v = document.getElementById("rc-view"); if (v) v.hidden = true; document.body.classList.remove("rc-lock"); }
+document.addEventListener("click", (e) => {
+  const o = e.target.closest("button[data-open-receipts]");
+  if (o) { e.preventDefault(); openReceipts(o.dataset.openReceipts); return; }
+  if (e.target.closest(".rc-close")) { e.preventDefault(); closeReceipts(); }
 });
