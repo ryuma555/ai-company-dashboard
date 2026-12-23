@@ -107,10 +107,13 @@ a.btn { display: block; text-align: center; margin-top: 8px; padding: 10px 14px;
 .pill.tag-wait { background: var(--warn-bg); color: var(--warn); }
 .form fieldset { border: 0; padding: 0; margin: 8px 0 0; min-width: 0; }
 .form legend { font-size: 13px; font-weight: 700; padding: 0; margin-bottom: 4px; }
-.country-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.country-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
 .country-row input[name="country"] { flex: 1 1 auto; min-width: 0; }
-.country-row input[name="pct"] { flex: 0 0 84px; }
+.country-row input[name="pct"] { flex: 0 0 64px; min-width: 0; }
 .form button.add-country { width: auto; margin-top: 6px; padding: 6px 4px; }
+.form .country-row button.move { flex: 0 0 32px; width: 32px; height: 34px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1; }
+.country-actions { display: flex; justify-content: space-between; gap: 8px; }
+.form button.sort-countries { width: auto; margin-top: 6px; padding: 6px 4px; }
 .share-sum, .book-sum { margin-top: 6px; font-weight: 700; }
 .share-sum.ok, .book-sum.ok { color: var(--ok); } .share-sum.off, .book-sum.off { color: var(--warn); }
 /* 副業の収支（ledger.js） */
