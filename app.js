@@ -128,6 +128,12 @@ async function load() {
     const videos = await rows(db.from("promo_videos").select("id,no,title,kind,cost_yen,made_on,posted_at,url,views,views_at,notes").order("no", { ascending: false }), "promo_videos");
     promo = { videos, ok: true };
   } catch { /* 表示できなくても他は見せる */ }
+  // 改善の記録表（2026-12-29〜）。表がまだなくても他は見せる
+  let kaizen = { rows: [], ok: false };
+  try {
+    const r = await rows(db.from("improvement_log").select("id,logged_on,kind,area,title,observed,change,before_state,aim,metric,pass_rule,compare_with,check_on,status,result,lesson,confidence").order("logged_on", { ascending: false }), "improvement_log");
+    kaizen = { rows: r, ok: true };
+  } catch { /* 表示できなくても他は見せる */ }
   // ボスの数字の入力（inputs.js）。表がまだなくても他は見せる
   let inputs = null;
   try { inputs = await loadInputs(now); } catch { /* 表示できなくても他は見せる */ }
@@ -149,7 +155,7 @@ async function load() {
   const taskById = Object.fromEntries(recentTasks.map((t) => [t.id, t]));
   data = { now, settings, st, usage, deptName, taskById, openTasks, recentTasks, proposals, approvals, questions,
     instructions, notifications, artifacts, reports, decisions, businesses, policies, scheduler,
-    productionUpdates, threads, mucha, promo, inputs, ledger, savings,
+    productionUpdates, threads, mucha, promo, kaizen, inputs, ledger, savings,
     deptBiz: Object.fromEntries(depts.map((d) => [d.key, d.business_key || "kdp"])),
     expired: expired.map((a) => ({ a, p: expiredProposals.find((p) => p.id === a.proposal_id) })).filter((x) => x.p) };
   $("#updated").textContent = `最終更新 ${fmt(now.toISOString())}`;
@@ -192,7 +198,7 @@ function credit() {
   const burnYen = Math.max(50, spendSince(new Date(data.now.getTime() - 3 * 86400e3)) / 3);
   const burnUsd = burnYen / usdJpy;
   const daysLeft = Math.max(0, remainingUsd) / burnUsd;
-  return { remainingUsd, burnUsd, daysLeft, low: daysLeft <= 3 };
+  return { remainingUsd, burnUsd, daysLeft, low: daysLeft < 7 };
 }
 
 function nextRun() {
@@ -297,6 +303,7 @@ function viewHome() {
     card("承認", approvalBody) +
     card("要対応（質問・指示・通知）", todoCount ? todo : `<div class="empty">今、ボスがやることはありません</div>`, todoCount) +
     card("事業部", divisions) +
+    kaizenHomeCard() +
     card("稼働状況", statusBody) +
     card("費用（AI・会社全体）", costBody + `<div class="small"><a class="link" href="#cost">事業部ごと・くわしく見る →</a></div>`)
   );
@@ -450,6 +457,49 @@ function viewPromo() {
     card("公開した動画", list(posted, promoCard, "まだありません"), posted.length) +
     card("試作", list(trials, promoCard, "まだありません"), trials.length) +
     (muchaN ? card("ガジェット無茶検証（TikTok・お休み中）", `<div class="row"><span>作った動画</span><span>${muchaN}本</span></div><div class="small muted">12/14からお休み中。データは消さずに残しています。制作費は上の「動画の制作費」に合わせて数えています</div>`) : "")
+  );
+}
+
+// ---------- 改善の記録表（ai-company/supabase/migrations/0034） ----------
+// 変える前に「見る数字・合格の基準・くらべる相手・答え合わせの日」を決め、答え合わせで結果とわかったことを書く。
+// 数字が足りなければ「まだわからない」（失敗にしない・戻さない）。結果の出ているものは「守るもの」。AIは使わない。
+const KAIZEN_STATUS = { waiting: "答え合わせ待ち", better: "良くなった", same: "変わらない", worse: "悪くなった", unknown: "まだわからない", reverted: "元に戻した", protected: "守るもの" };
+const kaizenOpen = () => data.kaizen.rows.filter((r) => r.status === "waiting" || r.status === "unknown").sort((a, b) => (a.check_on || "9").localeCompare(b.check_on || "9"));
+function kaizenHomeCard() {
+  if (!data.kaizen.ok) return "";
+  const open = kaizenOpen();
+  const next = open[0];
+  const lessons = data.kaizen.rows.filter((r) => r.lesson).length;
+  return card("改善の記録",
+    `<div class="row"><span>答え合わせ待ち</span><span>${open.length}件</span></div>` +
+    (next ? `<div class="small muted">次は ${next.check_on ? md2(next.check_on) : ""}：${esc(next.area)}「${esc(next.title.slice(0, 30))}」</div>` : "") +
+    `<div class="row"><span>わかったこと</span><span>${lessons}件</span></div>` +
+    `<div class="small"><a class="link" href="#history/kaizen">くわしく見る →</a></div>`);
+}
+function kaizenDetail(r) {
+  const line = (label, v) => (v ? `<p><b>${label}</b><br>${esc(v)}</p>` : "");
+  return line("気づいたこと", r.observed) + line(r.kind === "protect" ? "守る中身" : "変えたこと", r.change) + line("ねらい", r.aim) +
+    line("見る数字", r.metric) + line("合格の基準（変える前に決めたもの）", r.pass_rule) + line("くらべる相手", r.compare_with) +
+    line("変える前の状態・戻し方", r.before_state) + line("結果", r.result) +
+    line(r.lesson ? `わかったこと（${r.confidence === "confirmed" ? "確か" : "仮説"}）` : "", r.lesson);
+}
+function kaizenItem(r) {
+  const due = r.check_on && (r.status === "waiting" || r.status === "unknown") ? `答え合わせ ${md2(r.check_on)}・` : "";
+  return `<details class="item"><summary><span class="pill">${KAIZEN_STATUS[r.status] ?? esc(r.status)}</span>${esc(r.title)}
+    <div class="meta">${due}${esc(r.area)}・${md2(r.logged_on)}に記録</div></summary><div class="md small">${kaizenDetail(r)}</div></details>`;
+}
+function viewKaizen() {
+  if (!data.kaizen.ok) return card("改善の記録", `<div class="empty">準備中です（データベースの設定がまだのようです）</div>`);
+  const open = kaizenOpen();
+  const lessons = data.kaizen.rows.filter((r) => r.lesson).sort((a, b) => (a.confidence === "confirmed" ? -1 : 0) - (b.confidence === "confirmed" ? -1 : 0));
+  const protect = data.kaizen.rows.filter((r) => r.kind === "protect");
+  const done = data.kaizen.rows.filter((r) => r.kind !== "protect" && r.status !== "waiting" && r.status !== "unknown");
+  return (
+    card("改善の記録", `<div class="small muted">毎日何かを変えるのではなく、本当に直すべき所だけを直します。変える前に「見る数字・合格の基準・くらべる相手・答え合わせの日」を決めます。数字が足りないときは「まだわからない」として、戻さずに待ちます。結果が出ているものは「守るもの」として軽く触りません</div>`) +
+    card("答え合わせ待ち", list(open, kaizenItem, "今はありません"), open.length) +
+    card("わかったこと", list(lessons, (r) => `<div class="item"><span class="pill">${r.confidence === "confirmed" ? "確か" : "仮説"}</span>${esc(r.lesson)}<div class="meta">${esc(r.area)}「${esc(r.title.slice(0, 30))}」から</div></div>`, "まだありません（答え合わせが終わるとたまっていきます）"), lessons.length) +
+    card("守るもの", list(protect, kaizenItem, "まだありません"), protect.length) +
+    card("答え合わせが終わったもの", list(done, kaizenItem, "まだありません"), done.length)
   );
 }
 
@@ -640,10 +690,12 @@ async function viewArtifact(id) {
 }
 
 function viewHistory(sub = "reports") {
-  const seg = [["reports", "朝の報告"], ["decisions", "CEOの判断"], ["instructions", "ボスの指示"], ["tasks", "仕事"], ["notices", "通知"], ["production", "制作担当"], ["policy", "方針・事業"]];
+  const seg = [["kaizen", "改善の記録"], ["reports", "朝の報告"], ["decisions", "CEOの判断"], ["instructions", "ボスの指示"], ["tasks", "仕事"], ["notices", "通知"], ["production", "制作担当"], ["policy", "方針・事業"]];
   const nav = `<div class="segment">${seg.map(([k, l]) => `<a href="#history/${k}" class="${k === sub ? "active" : ""}">${l}</a>`).join("")}</div>`;
   let body = "";
-  if (sub === "reports") {
+  if (sub === "kaizen") {
+    body = viewKaizen();
+  } else if (sub === "reports") {
     body = card("朝の報告", list(data.reports, (r) => `<details class="item"><summary>${esc(r.report_date)}${r.delivery_error ? "（送信失敗）" : ""}</summary><pre class="report">${esc(r.rendered)}</pre></details>`, "まだありません"));
   } else if (sub === "decisions") {
     body = card("CEOが決めたこと", list(data.decisions, (d) => `<div class="item">${esc(d.summary)}<div class="meta">${fmt(d.created_at)}・理由：${esc(d.rationale)}</div></div>`));
