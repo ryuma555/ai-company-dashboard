@@ -122,6 +122,12 @@ async function load() {
       : [];
     mucha = { videos, metrics, ok: true };
   } catch { /* 表示できなくても他は見せる */ }
+  // 本の宣伝動画（YouTubeショート）。表がまだなくても他は見せる
+  let promo = { videos: [], ok: false };
+  try {
+    const videos = await rows(db.from("promo_videos").select("id,no,title,kind,cost_yen,made_on,posted_at,url,views,views_at,notes").order("no", { ascending: false }), "promo_videos");
+    promo = { videos, ok: true };
+  } catch { /* 表示できなくても他は見せる */ }
   // ボスの数字の入力（inputs.js）。表がまだなくても他は見せる
   let inputs = null;
   try { inputs = await loadInputs(now); } catch { /* 表示できなくても他は見せる */ }
@@ -143,7 +149,7 @@ async function load() {
   const taskById = Object.fromEntries(recentTasks.map((t) => [t.id, t]));
   data = { now, settings, st, usage, deptName, taskById, openTasks, recentTasks, proposals, approvals, questions,
     instructions, notifications, artifacts, reports, decisions, businesses, policies, scheduler,
-    productionUpdates, threads, mucha, inputs, ledger, savings,
+    productionUpdates, threads, mucha, promo, inputs, ledger, savings,
     deptBiz: Object.fromEntries(depts.map((d) => [d.key, d.business_key || "kdp"])),
     expired: expired.map((a) => ({ a, p: expiredProposals.find((p) => p.id === a.proposal_id) })).filter((x) => x.p) };
   $("#updated").textContent = `最終更新 ${fmt(now.toISOString())}`;
@@ -284,7 +290,7 @@ function viewHome() {
   const divisions =
     `<div class="item"><a class="link" href="#biz/kdp">KDP →</a><div class="meta">進行中・未着手の仕事 ${kdpOpen.length}件</div></div>` +
     `<div class="item"><a class="link" href="#biz/sumaho">スマホ代ラボ →</a><div class="meta">${esc(publishMode())}・${esc(sumahoLine)}</div></div>` +
-    `<div class="item"><a class="link" href="#biz/mucha">ガジェット無茶検証 →</a><div class="meta">${esc(muchaLine())}</div></div>`;
+    `<div class="item"><a class="link" href="#biz/promo">本の宣伝動画（YouTube） →</a><div class="meta">${esc(promoLine())}</div></div>`;
 
   return (
     inputHomeCard() +
@@ -305,9 +311,9 @@ function viewOffice() {
 
 // ---------- 事業（KDP・スマホ代ラボを切り替え） ----------
 function viewBiz(sub = "kdp") {
-  const seg = [["kdp", "KDP"], ["sumaho", "スマホ代ラボ"], ["mucha", "ガジェット無茶検証"]];
+  const seg = [["kdp", "KDP"], ["sumaho", "スマホ代ラボ"], ["promo", "宣伝動画"]];
   const nav = `<div class="segment">${seg.map(([k, l]) => `<a href="#biz/${k}" class="${k === sub ? "active" : ""}">${l}</a>`).join("")}</div>`;
-  return nav + (sub === "sumaho" ? viewSumaho() : sub === "mucha" ? viewMucha() : viewKdp());
+  return nav + (sub === "sumaho" ? viewSumaho() : sub === "promo" ? viewPromo() : sub === "mucha" ? viewMucha() : viewKdp());
 }
 
 // ---------- 事業部：KDP ----------
@@ -383,6 +389,67 @@ function viewSumaho() {
     card("最近の投稿・下書き（14日）", list(t.drafts.filter((d) => d.for_date !== today).slice(0, 30), (d) => draftItem(d, false), "まだありません")) +
     card("料金の一覧表", facts, t.facts.length) +
     card("A8の成果（週ごと・ボスが送った合計）", a8)
+  );
+}
+
+// ---------- 事業部：本の宣伝動画（YouTubeショート） ----------
+// 1本ごとの制作費・公開日・再生回数（制作担当が書く）。AIは使わない。
+// 動画の制作費は、お休み中のガジェット無茶検証（TikTok）の分も合わせて数える（2026-12-29 ボス決定）
+const PROMO_MONTH_TARGET = 3000; // 目安（週2本×1本約350円）
+const PROMO_MONTH_CAP = 4000;    // 上限（ボスが決めた）
+function promoMonthCost(month = jstDate(data.now).slice(0, 7)) {
+  return data.promo.videos.filter((v) => (v.made_on || "").slice(0, 7) === month).reduce((a, v) => a + (v.cost_yen || 0), 0);
+}
+function videoMonthCost(month = jstDate(data.now).slice(0, 7)) {
+  const mucha = data.mucha.ok ? data.mucha.videos.filter((v) => (v.made_on || "").slice(0, 7) === month).reduce((a, v) => a + (v.cost_yen || 0), 0) : 0;
+  return promoMonthCost(month) + mucha;
+}
+function videoTotalCost() {
+  return data.promo.videos.reduce((a, v) => a + (v.cost_yen || 0), 0) + (data.mucha.ok ? data.mucha.videos.reduce((a, v) => a + (v.cost_yen || 0), 0) : 0);
+}
+function promoLine() {
+  if (!data.promo.ok) return "準備中";
+  const posted = data.promo.videos.filter((v) => v.kind === "posted");
+  return `公開 ${posted.length}本・今月の制作費 ${yen(videoMonthCost())}`;
+}
+function videoCostBody(now) {
+  const month = jstDate(now).slice(0, 7);
+  const spent = videoMonthCost(month);
+  const cls = spent / PROMO_MONTH_CAP >= 0.9 ? "bad" : spent / PROMO_MONTH_CAP >= 0.7 ? "warn" : "";
+  const promoRows = data.promo.videos.filter((v) => (v.made_on || "").slice(0, 7) === month)
+    .map((v) => `<div class="row"><span>宣伝${pad2(v.no)} ${esc(v.title.slice(0, 22))}</span><span>${yen(v.cost_yen || 0)}</span></div>`);
+  const muchaMonth = data.mucha.ok ? data.mucha.videos.filter((v) => (v.made_on || "").slice(0, 7) === month).reduce((a, v) => a + (v.cost_yen || 0), 0) : 0;
+  const muchaRow = muchaMonth ? [`<div class="row"><span>TikTok（無茶検証・お休み中）</span><span>${yen(muchaMonth)}</span></div>`] : [];
+  const rowsHtml = [...promoRows, ...muchaRow];
+  return `<div class="row"><span>今月</span><span>${yen(spent)} / 上限 ${yen(PROMO_MONTH_CAP)}</span></div>
+    <div class="bar ${cls}"><div style="width:${Math.min(100, (spent / PROMO_MONTH_CAP) * 100)}%"></div></div>
+    <div class="small muted">目安は月${yen(PROMO_MONTH_TARGET)}（週2本×1本約350円）</div>` +
+    (rowsHtml.length ? rowsHtml.join("") : `<div class="empty">今月はまだありません</div>`) +
+    `<div class="row"><span>これまでの合計</span><span>${yen(videoTotalCost())}</span></div>
+    <div class="small muted">xAI（動画・絵）とOpenAI（読み上げ）。ボスが直接チャージする分で、AI会社の上限とは別枠です。TikTokで使った分も合わせています</div>`;
+}
+function promoCard(v) {
+  const when = v.posted_at ? jstDate(new Date(v.posted_at)).slice(5).replace("-", "/") : "";
+  const future = v.posted_at && new Date(v.posted_at) > data.now;
+  const pill = v.kind === "posted" ? `<span class="pill">${future ? "予約済み" : "公開"} ${when}</span>` : `<span class="pill">試作</span>`;
+  const views = v.views != null ? `再生 ${v.views.toLocaleString("ja-JP")}回（${esc((v.views_at || "").slice(5).replace("-", "/"))}時点）・` : "";
+  const link = v.url ? ` <a class="link" href="${esc(v.url)}" target="_blank" rel="noopener">見る →</a>` : "";
+  return `<div class="item">${pill} 宣伝${pad2(v.no)} ${esc(v.title)}${link}
+    <div class="meta">${views}制作費 ${yen(v.cost_yen || 0)}${v.notes ? `・${esc(v.notes)}` : ""}</div></div>`;
+}
+function viewPromo() {
+  if (!data.promo.ok) {
+    return card("本の宣伝動画（YouTubeショート）", `<div class="empty">準備中です（データベースの設定がまだのようです）</div>`);
+  }
+  const posted = data.promo.videos.filter((v) => v.kind === "posted");
+  const trials = data.promo.videos.filter((v) => v.kind !== "posted");
+  const muchaN = data.mucha.ok ? data.mucha.videos.length : 0;
+  return (
+    card("本の宣伝動画（YouTubeショート）", `<div class="small muted">1冊目（Japan Trip Planner）を宣伝する英語のショート。週2本（水 英19時・土 英10時）。企画と制作は制作担当（Claude Code）、絵と確認はボス</div>`) +
+    card("動画の制作費", videoCostBody(data.now)) +
+    card("公開した動画", list(posted, promoCard, "まだありません"), posted.length) +
+    card("試作", list(trials, promoCard, "まだありません"), trials.length) +
+    (muchaN ? card("ガジェット無茶検証（TikTok・お休み中）", `<div class="row"><span>作った動画</span><span>${muchaN}本</span></div><div class="small muted">12/14からお休み中。データは消さずに残しています。制作費は上の「動画の制作費」に合わせて数えています</div>`) : "")
   );
 }
 
@@ -625,12 +692,7 @@ function viewCost() {
   return (
     card("事業部ごとの今月の費用", bizBar("kdp") + bizBar("threads") + bizBar("company") +
       `<div class="small muted">事業部ごとに上限があり、超えるとその事業部のAIだけが止まります</div>`) +
-    (data.mucha.ok ? card("動画の制作費（ガジェット無茶検証）",
-      `<div class="row"><span>今月</span><span>${yen(muchaMonthCost())} / 目安 ${yen(MUCHA_MONTH_BUDGET)}</span></div>` +
-      `<div class="bar ${muchaMonthCost() / MUCHA_MONTH_BUDGET >= 0.9 ? "bad" : muchaMonthCost() / MUCHA_MONTH_BUDGET >= 0.7 ? "warn" : ""}"><div style="width:${Math.min(100, (muchaMonthCost() / MUCHA_MONTH_BUDGET) * 100)}%"></div></div>` +
-      list(data.mucha.videos.filter((v) => (v.made_on || "").slice(0, 7) === jstDate(now).slice(0, 7)),
-        (v) => `<div class="row"><span>${pad2(v.no)} ${esc(v.title.slice(0, 24))}</span><span>${yen(v.cost_yen || 0)}</span></div>`, "今月はまだありません") +
-      `<div class="small muted">xAI（動画）とOpenAI（読み上げ）。ボスが直接チャージする分で、AI会社の上限とは別枠です</div>`) : "") +
+    (data.promo.ok || data.mucha.ok ? card("動画の制作費（本の宣伝動画）", videoCostBody(now)) : "") +
     card("直近14日の費用（AI）", chart) +
     card("今月", `<div class="row"><span>使った額</span><span>${yen(month)} / ${yen(b.monthLimit)}</span></div>
       <div class="row"><span>失敗でムダになった額</span><span>${yen(waste)}</span></div>
@@ -650,7 +712,7 @@ function viewCost() {
 // ---------- 画面の切り替え ----------
 async function render() {
   const [tab, arg] = (location.hash.replace("#", "") || "home").split("/");
-  const TAB_OF = { artifact: "biz", artifacts: "biz", kdp: "biz", sumaho: "biz", mucha: "biz", input: "home" };
+  const TAB_OF = { artifact: "biz", artifacts: "biz", kdp: "biz", sumaho: "biz", mucha: "biz", promo: "biz", input: "home" };
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("active", a.dataset.tab === (TAB_OF[tab] ?? tab)));
   const view = $("#view");
   try {
